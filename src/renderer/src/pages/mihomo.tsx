@@ -44,7 +44,9 @@ import {
   startSubStoreBackendServer,
   triggerSysProxy,
   fetchMihomoTags,
+  getFilePath,
   installSpecificMihomoCore,
+  installLocalMihomoCore,
   clearMihomoVersionCache,
   mihomoUpgradeUI,
   updateTrayIconImmediate
@@ -177,8 +179,11 @@ const Mihomo: React.FC = () => {
   const { isOpen, onOpen, onClose } = useDisclosure()
   const [tags, setTags] = useState<{ name: string; zipball_url: string; tarball_url: string }[]>([])
   const [loadingTags, setLoadingTags] = useState(false)
-  const [selectedTag, setSelectedTag] = useState(specificVersion || '')
+  const [selectedTag, setSelectedTag] = useState(
+    specificVersion && !specificVersion.startsWith('local (') ? specificVersion : ''
+  )
   const [installing, setInstalling] = useState(false)
+  const [importingLocal, setImportingLocal] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [refreshing, setRefreshing] = useState(false)
 
@@ -341,6 +346,34 @@ const Mihomo: React.FC = () => {
     }
   }
 
+  // 导入本地内核文件
+  const handleImportLocalCore = async (): Promise<void> => {
+    const files = await getFilePath(
+      platform === 'win32' ? ['exe'] : ['*'],
+      t('mihomo.selectLocalCoreFile'),
+      t('mihomo.localCoreFilter')
+    )
+    if (!files || files.length === 0) return
+
+    setImportingLocal(true)
+    try {
+      const fileName = await installLocalMihomoCore(files[0])
+      await patchAppConfig({
+        core: 'mihomo-specific',
+        specificVersion: `local (${fileName})`
+      })
+      await ensureTunPermissionsForSelectedCore()
+      await restartCore()
+      PubSub.publish('mihomo-core-changed')
+      new Notification(t('mihomo.coreUpgradeSuccess'))
+    } catch (error) {
+      console.error('Failed to import local core:', error)
+      toast.error(`${t('mihomo.error.installCoreFailed')}: ${String(error)}`)
+    } finally {
+      setImportingLocal(false)
+    }
+  }
+
   // 刷新标签列表
   const refreshTags = async () => {
     setRefreshing(true)
@@ -374,7 +407,7 @@ const Mihomo: React.FC = () => {
 
   // 当模态框打开时，确保选中当前版本
   useEffect(() => {
-    if (isOpen && specificVersion) {
+    if (isOpen && specificVersion && !specificVersion.startsWith('local (')) {
       setSelectedTag(specificVersion)
     }
   }, [isOpen, specificVersion])
@@ -483,6 +516,15 @@ const Mihomo: React.FC = () => {
                   </Button>
                   <Button size="sm" variant="light" onPress={handleOpenModal}>
                     {t('mihomo.selectSpecificVersion')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="light"
+                    isLoading={importingLocal}
+                    isDisabled={importingLocal || installing}
+                    onPress={handleImportLocalCore}
+                  >
+                    {t('mihomo.importLocalCore')}
                   </Button>
                 </div>
               }
