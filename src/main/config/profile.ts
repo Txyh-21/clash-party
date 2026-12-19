@@ -744,7 +744,7 @@ export async function createProfile(
     }
 
     await validateProfileCandidate(newItem, data)
-    await setProfileStr(id, data)
+    await writeProfileStr(id, data, { skipIfUnchanged: true })
     await profileLogger.info(
       `Remote profile saved id=${id} name=${newItem.name} path=${profilePath(
         id
@@ -932,15 +932,31 @@ export async function getProfileStr(id: string | undefined): Promise<string> {
   }
 }
 
-export async function setProfileStr(id: string, content: string): Promise<void> {
+async function writeProfileStr(
+  id: string,
+  content: string,
+  options?: { skipIfUnchanged?: boolean }
+): Promise<void> {
   const save = async (): Promise<void> => {
+    const filePath = profilePath(id)
+    if (
+      options?.skipIfUnchanged &&
+      existsSync(filePath) &&
+      (await readFile(filePath, 'utf-8')) === content
+    ) {
+      return
+    }
     const { current } = await getProfileConfig(true)
-    await atomicWriteFile(profilePath(id), content, { encoding: 'utf8' })
+    await atomicWriteFile(filePath, content, { encoding: 'utf8' })
     if (current === id) await reloadCurrentProfile()
   }
   if (!isLocalProfile(await getProfileItem(id))) return save()
   const { withLocalConfigWrite, withLocalProfileScope } = await import('../local/store')
   await withLocalProfileScope(id, () => withLocalConfigWrite(save))
+}
+
+export async function setProfileStr(id: string, content: string): Promise<void> {
+  await writeProfileStr(id, content)
 }
 
 // 用户在界面上直接改写的订阅内容（编辑文件、编辑隧道、重新加载本地订阅）：先交核心校验，不通过就抛错并保留旧文件，
@@ -1185,6 +1201,7 @@ async function commitPluginProfile(
 ): Promise<void> {
   let isNew = false
   let scheduleChanged = false
+  let contentChanged = true
   let wasCurrent = false
   let hadCurrent = true
   // 是否已进入临界区：只有排队等待期间的中止才按预算失败处理；进入之后的任何错误都是真实的提交错误
@@ -1198,7 +1215,11 @@ async function commitPluginProfile(
     }
     // 写入边界：校验通过后到这里（清理临时目录、读取配置）预算也可能耗尽；下面是第一处落盘，之前最后一次查 signal
     if (signal?.aborted) throw new PluginProfileInvalidError(signal.reason)
-    await atomicWriteFile(profilePath(meta.profileId), content, { encoding: 'utf8' })
+    const targetPath = profilePath(meta.profileId)
+    contentChanged = !existsSync(targetPath) || (await readFile(targetPath, 'utf8')) !== content
+    if (contentChanged) {
+      await atomicWriteFile(targetPath, content, { encoding: 'utf8' })
+    }
     // 调度字段在写队列内从插件记录现读（不是 op 开始时的旧快照）：用户在校验期间切换的自动更新要么已被读到，
     // 要么其 syncPluginProfileSchedule 排在本次写入之后覆盖，不会被拉取回退
     const schedule = pluginSchedule(await getPluginItem(meta.pluginId))
@@ -1228,7 +1249,7 @@ async function commitPluginProfile(
     const saved = await getProfileItem(meta.profileId)
     if (saved) await addProfileUpdater(saved)
   }
-  if (wasCurrent) {
+  if (wasCurrent && contentChanged) {
     // 当前订阅的内容变了：热加载（失败则重启核心）
     await reloadCurrentProfile()
   } else if (!hadCurrent) {

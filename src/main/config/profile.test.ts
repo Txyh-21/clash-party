@@ -1018,4 +1018,54 @@ describe('plugin subscription validation follow-ups (V7 regressions)', () => {
       autoUpdate: false
     })
   })
+
+  it('skips rewriting and hot-reloading a current plugin profile when content is unchanged', async () => {
+    await updateProfileConfig((c) => {
+      c.current = 'plugin1'
+      return c
+    })
+    await upsertPluginProfile(meta, newProfile)
+    expect(mocks.hotReload).toHaveBeenCalledTimes(1)
+    mocks.hotReload.mockClear()
+    mocks.beforeWrite.mockClear()
+
+    await upsertPluginProfile(meta, newProfile)
+    expect(mocks.hotReload).not.toHaveBeenCalled()
+    expect(mocks.beforeWrite).not.toHaveBeenCalledWith(join(testDir, 'profiles', 'plugin1.yaml'))
+  })
+})
+
+describe('skip reload when fetched profile content is unchanged', () => {
+  it('skips rewriting and hot-reloading a current remote profile when data is identical', async () => {
+    mocks.axiosGet.mockResolvedValue({
+      status: 200,
+      data: oldProfile,
+      headers: {
+        'content-type': 'text/yaml',
+        'subscription-userinfo': 'upload=1; download=2; total=100; expire=9999999999'
+      }
+    })
+
+    const updated = await createProfile({
+      id: 'remote',
+      type: 'remote',
+      name: 'Remote',
+      url: 'https://example.test'
+    })
+    expect(updated.extra).toEqual({ upload: 1, download: 2, total: 100, expire: 9999999999 })
+    expect(mocks.beforeWrite).not.toHaveBeenCalledWith(join(testDir, 'profiles', 'remote.yaml'))
+    expect(mocks.hotReload).not.toHaveBeenCalled()
+    expect(mocks.restartCore).not.toHaveBeenCalled()
+  })
+
+  it('still writes and hot-reloads a current remote profile when data changes', async () => {
+    await createProfile({
+      id: 'remote',
+      type: 'remote',
+      name: 'Remote',
+      url: 'https://example.test'
+    })
+    expect(readFileSync(join(testDir, 'profiles', 'remote.yaml'), 'utf8')).toBe(newProfile)
+    expect(mocks.hotReload).toHaveBeenCalledTimes(1)
+  })
 })
