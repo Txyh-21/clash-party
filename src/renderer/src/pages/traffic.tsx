@@ -263,8 +263,11 @@ const TrafficPage: React.FC = () => {
           ))}
         </Tabs>
 
-        {/* Rankings + Chart */}
+        {/* Chart + Rankings */}
         <div className="flex flex-col gap-3">
+          <div className="h-60 w-full overflow-hidden rounded-xl border border-foreground/10 bg-content1 p-3 shadow-sm">
+            <TrafficTrendChart data={trendData} bucketSizeMs={bucketSizeMs} />
+          </div>
           <div className="flex max-h-64 w-full flex-col overflow-hidden rounded-xl border border-foreground/10 bg-content1 p-3 shadow-sm">
             <TrafficRankings
               title={viewLabels[activeView]}
@@ -272,9 +275,6 @@ const TrafficPage: React.FC = () => {
               selectedRow={selectedRow}
               onSelect={handleSelectRow}
             />
-          </div>
-          <div className="h-60 w-full overflow-hidden rounded-xl border border-foreground/10 bg-content1 p-3 shadow-sm">
-            <TrafficTrendChart data={trendData} bucketSizeMs={bucketSizeMs} />
           </div>
         </div>
 
