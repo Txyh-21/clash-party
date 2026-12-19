@@ -125,6 +125,7 @@ const validInvokeChannels = [
   'platform',
   'fetchMihomoTags',
   'installSpecificMihomoCore',
+  'installLocalMihomoCore',
   'clearMihomoVersionCache',
   // Backup
   'webdavBackup',

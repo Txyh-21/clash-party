@@ -176,7 +176,12 @@ import { getImageDataURL } from './image'
 import { get as httpGet } from './chromeRequest'
 import { getAppInfo } from './app-info'
 import { logDir, rulePath } from './dirs'
-import { installMihomoCore, getGitHubTags, clearVersionCache } from './github'
+import {
+  installMihomoCore,
+  installLocalMihomoCore as installLocalCore,
+  getGitHubTags,
+  clearVersionCache
+} from './github'
 import { atomicWriteFile } from './safeFile'
 import { startSubStoreServices } from './init'
 
@@ -219,6 +224,10 @@ async function fetchMihomoTags(
 async function installSpecificMihomoCore(version: string): Promise<void> {
   clearVersionCache('MetaCubeX', 'mihomo')
   return await installMihomoCore(version)
+}
+
+async function installLocalMihomoCore(filePath: string): Promise<string> {
+  return await installLocalCore(filePath)
 }
 
 async function clearMihomoVersionCache(): Promise<void> {
@@ -391,6 +400,7 @@ const asyncHandlers: Record<string, AsyncFn> = {
   downloadAndInstallUpdate,
   fetchMihomoTags,
   installSpecificMihomoCore,
+  installLocalMihomoCore,
   clearMihomoVersionCache,
   // Backup
   webdavBackup,

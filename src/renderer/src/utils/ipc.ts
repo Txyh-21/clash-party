@@ -213,6 +213,7 @@ interface IpcApi {
     forceRefresh?: boolean
   ) => Promise<{ name: string; zipball_url: string; tarball_url: string }[]>
   installSpecificMihomoCore: (version: string) => Promise<void>
+  installLocalMihomoCore: (filePath: string) => Promise<string>
   clearMihomoVersionCache: () => Promise<void>
   // Backup
   webdavBackup: () => Promise<boolean>
@@ -418,6 +419,7 @@ export const {
   getVersion,
   fetchMihomoTags,
   installSpecificMihomoCore,
+  installLocalMihomoCore,
   clearMihomoVersionCache,
   // Backup
   webdavBackup,
