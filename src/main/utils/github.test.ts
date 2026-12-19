@@ -5,7 +5,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync
+  rmSync,
+  statSync,
+  writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -90,5 +92,66 @@ describe('installMihomoCore (#1269)', () => {
     expect(existsSync(join(testDir, 'data', 'cores', `temp-core.${isWin ? 'zip' : 'gz'}`))).toBe(
       false
     )
+  })
+})
+
+describe('installLocalMihomoCore', () => {
+  it('copies a local binary into specificCoreDir and returns its basename', async () => {
+    const srcPath = join(testDir, isWin ? 'custom-mihomo.exe' : 'custom-mihomo')
+    writeFileSync(srcPath, 'custom core v1')
+    const { installLocalMihomoCore } = await import('./github')
+
+    const fileName = await installLocalMihomoCore(srcPath)
+
+    const targetPath = join(testDir, 'data', 'cores', coreFile)
+    expect(fileName).toBe(isWin ? 'custom-mihomo.exe' : 'custom-mihomo')
+    expect(readFileSync(targetPath, 'utf8')).toBe('custom core v1')
+    expect(readdirSync(join(testDir, 'data', 'cores'))).toEqual([coreFile])
+    if (!isWin) {
+      expect(statSync(targetPath).mode & 0o111).not.toBe(0)
+    }
+    expect(mocks.stopCore).not.toHaveBeenCalled()
+  })
+
+  it('stops the core before replacing an existing specific core', async () => {
+    const first = join(testDir, 'first-core')
+    const second = join(testDir, 'second-core')
+    writeFileSync(first, 'core v1')
+    writeFileSync(second, 'core v2')
+    const { installLocalMihomoCore } = await import('./github')
+
+    await installLocalMihomoCore(first)
+    await installLocalMihomoCore(second)
+
+    expect(mocks.stopCore).toHaveBeenCalledWith(true)
+    expect(readFileSync(join(testDir, 'data', 'cores', coreFile), 'utf8')).toBe('core v2')
+    expect(readdirSync(join(testDir, 'data', 'cores'))).toEqual([coreFile])
+  })
+
+  it('handles selecting the already-installed specific core path without stopping or truncating', async () => {
+    const coreDir = join(testDir, 'data', 'cores')
+    mkdirSync(coreDir, { recursive: true })
+    const targetPath = join(coreDir, coreFile)
+    writeFileSync(targetPath, 'existing core')
+    const { installLocalMihomoCore } = await import('./github')
+
+    const fileName = await installLocalMihomoCore(targetPath)
+
+    expect(fileName).toBe(coreFile)
+    expect(readFileSync(targetPath, 'utf8')).toBe('existing core')
+    expect(mocks.stopCore).not.toHaveBeenCalled()
+  })
+
+  it('rejects empty files and directories', async () => {
+    const emptyPath = join(testDir, 'empty-core')
+    const dirPath = join(testDir, 'core-dir')
+    writeFileSync(emptyPath, '')
+    mkdirSync(dirPath)
+    const { installLocalMihomoCore } = await import('./github')
+
+    await expect(installLocalMihomoCore('')).rejects.toThrow('empty')
+    await expect(installLocalMihomoCore(emptyPath)).rejects.toThrow('empty')
+    await expect(installLocalMihomoCore(dirPath)).rejects.toThrow('not a file')
+    expect(mocks.stopCore).not.toHaveBeenCalled()
   })
 })
