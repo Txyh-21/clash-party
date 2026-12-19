@@ -1,0 +1,72 @@
+name: Build Win x64
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: 'pnpm'
+      - name: Install Dependencies
+        env:
+          npm_config_arch: x64
+          npm_config_target_arch: x64
+        run: pnpm install
+      - name: Update Version for Dev Build
+        env:
+          GITHUB_EVENT_NAME: workflow_dispatch
+        run: node scripts/update-version.mjs
+      - name: Prepare
+        env:
+          npm_config_arch: x64
+          npm_config_target_arch: x64
+        run: pnpm prepare --x64
+      - name: Build Renderer & Main
+        env:
+          npm_config_arch: x64
+          npm_config_target_arch: x64
+        run: pnpm exec electron-vite build
+      - name: Package Windows x64 Setup EXE
+        env:
+          npm_config_arch: x64
+          npm_config_target_arch: x64
+        run: pnpm exec electron-builder --publish never --win nsis --x64
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Windows x64 setup
+          path: dist/clash-party-windows-*-x64-setup.exe
+          if-no-files-found: error
+      - name: Clean Old Dev Release Assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view dev --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            ASSETS=$(gh release view dev --repo "${{ github.repository }}" --json assets --jq '.assets[].name')
+            while IFS= read -r asset; do
+              [ -z "$asset" ] && continue
+              echo "Deleting old asset: $asset"
+              gh release delete-asset dev "$asset" --repo "${{ github.repository }}" --yes
+            done <<< "$ASSETS"
+          fi
+      - name: Publish Dev Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: dev
+          name: dev
+          files: dist/clash-party-windows-*-x64-setup.exe
+          prerelease: true
+          draft: false
+          token: ${{ secrets.GITHUB_TOKEN }}
