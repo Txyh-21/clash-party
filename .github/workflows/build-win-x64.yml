@@ -48,24 +48,20 @@ jobs:
           name: Windows x64 setup
           path: dist/clash-party-windows-*-x64-setup.exe
           if-no-files-found: error
-      - name: Clean Old Dev Release Assets
+      - name: Set Release Tag
+        id: release_meta
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view dev --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            ASSETS=$(gh release view dev --repo "${{ github.repository }}" --json assets --jq '.assets[].name')
-            while IFS= read -r asset; do
-              [ -z "$asset" ] && continue
-              echo "Deleting old asset: $asset"
-              gh release delete-asset dev "$asset" --repo "${{ github.repository }}" --yes
-            done <<< "$ASSETS"
-          fi
-      - name: Publish Dev Release
+          SHORT_SHA="${GITHUB_SHA::7}"
+          STAMP="$(date -u +%Y%m%d-%H%M)Z"
+          DISPLAY_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          echo "tag=win-x64-${STAMP}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "name=Win x64 ${DISPLAY_TIME} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
+      - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: dev
-          name: dev
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.name }}
           files: dist/clash-party-windows-*-x64-setup.exe
           prerelease: true
           draft: false
