@@ -82,11 +82,6 @@ const TrafficTrendChart: React.FC<Props> = ({ data, bucketSizeMs }) => {
     [data, labels]
   )
 
-  const minChartWidth = useMemo(() => {
-    const pointWidth = bucketSizeMs >= 3600000 && bucketSizeMs < 86400000 ? 80 : 56
-    return data.length * pointWidth
-  }, [data.length, bucketSizeMs])
-
   const options: ChartOptions<'line'> = {
     responsive: true,
     maintainAspectRatio: false,
@@ -95,7 +90,6 @@ const TrafficTrendChart: React.FC<Props> = ({ data, bucketSizeMs }) => {
       legend: {
         display: true,
         position: 'top',
-        align: 'start',
         labels: { boxWidth: 12, font: { size: 11 } }
       },
       tooltip: {
@@ -107,8 +101,7 @@ const TrafficTrendChart: React.FC<Props> = ({ data, bucketSizeMs }) => {
     scales: {
       x: {
         ticks: {
-          autoSkip: true,
-          autoSkipPadding: 8,
+          maxTicksLimit: 8,
           maxRotation: 0,
           font: { size: 10 }
         },
@@ -132,13 +125,7 @@ const TrafficTrendChart: React.FC<Props> = ({ data, bucketSizeMs }) => {
     )
   }
 
-  return (
-    <div className="h-full w-full overflow-x-auto overflow-y-hidden pb-1 custom-scrollbar">
-      <div className="relative h-full" style={{ width: '100%', minWidth: `${minChartWidth}px` }}>
-        <Line data={chartData} options={options} />
-      </div>
-    </div>
-  )
+  return <Line data={chartData} options={options} />
 }
 
 export default TrafficTrendChart
