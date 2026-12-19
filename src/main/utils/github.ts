@@ -7,9 +7,9 @@ import {
   renameSync,
   rmSync
 } from 'fs'
-import { writeFile } from 'fs/promises'
+import { copyFile, stat, writeFile } from 'fs/promises'
 import { platform } from 'os'
-import { join } from 'path'
+import { basename, join, resolve } from 'path'
 import { createGunzip } from 'zlib'
 import AdmZip from 'adm-zip'
 import { stopCore } from '../core/manager'
@@ -288,6 +288,56 @@ export async function installMihomoCore(version: string): Promise<void> {
     log.error('Failed to install mihomo core', error)
     throw new Error(
       `Failed to install core: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+}
+
+export async function installLocalMihomoCore(sourcePath: string): Promise<string> {
+  if (typeof sourcePath !== 'string' || !sourcePath.trim()) {
+    throw new Error('Core file path is empty')
+  }
+  const sourceStat = await stat(sourcePath)
+  if (!sourceStat.isFile()) {
+    throw new Error('Selected path is not a file')
+  }
+  if (sourceStat.size === 0) {
+    throw new Error('Selected core file is empty')
+  }
+
+  const isWin = platform() === 'win32'
+  const coreDir = specificCoreDir()
+  const targetFile = `mihomo-specific${isWin ? '.exe' : ''}`
+  const targetPath = join(coreDir, targetFile)
+  const fileName = basename(sourcePath)
+
+  const resolvedSource = resolve(sourcePath)
+  const resolvedTarget = resolve(targetPath)
+  const isSameFile = isWin
+    ? resolvedSource.toLowerCase() === resolvedTarget.toLowerCase()
+    : resolvedSource === resolvedTarget
+  if (isSameFile) {
+    if (!isWin) chmodSync(targetPath, 0o755)
+    log.info(`Local mihomo core already in place: ${fileName}`)
+    return fileName
+  }
+
+  mkdirSync(coreDir, { recursive: true })
+  const stagingPath = `${targetPath}.import`
+  try {
+    await copyFile(sourcePath, stagingPath)
+    if (!isWin) chmodSync(stagingPath, 0o755)
+    if (existsSync(targetPath)) {
+      log.debug('Stopping core before replacing with local core file')
+      await stopCore(true)
+    }
+    renameSync(stagingPath, targetPath)
+    log.info(`Successfully imported local mihomo core: ${fileName}`)
+    return fileName
+  } catch (error) {
+    cleanupTempFile(stagingPath)
+    log.error('Failed to import local mihomo core', error)
+    throw new Error(
+      `Failed to import local core: ${error instanceof Error ? error.message : String(error)}`
     )
   }
 }
