@@ -576,6 +576,8 @@ export const mihomoHotReloadConfig = async (): Promise<void> => {
   }
   mihomoApiLogger.info('hot reload config completed')
   clearTailscaleAuthNotifications()
+  mainWindow?.webContents.send('groupsUpdated')
+  mainWindow?.webContents.send('rulesUpdated')
   void startProxyProviderWatcher()
   try {
     await syncControlDnsAfterApply(dnsGuard)
