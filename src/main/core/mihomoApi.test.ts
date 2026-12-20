@@ -62,6 +62,7 @@ const h = vi.hoisted(() => ({
   sockets: [] as FakeWebSocket[],
   uncaughtSocketErrors: 0,
   rendererLogs: [] as IMihomoLogInfo[],
+  rendererEvents: [] as string[],
   fallbackWrites: [] as string[],
   fallbackStreamCreations: 0,
   axiosConfigs: [] as Record<string, unknown>[],
@@ -100,6 +101,7 @@ vi.mock('../window', () => ({
     webContents: {
       send: (channel: string, payload: IMihomoLogInfo) => {
         if (channel === 'mihomoLogs') h.rendererLogs.push(payload)
+        else h.rendererEvents.push(channel)
       }
     }
   }
@@ -149,6 +151,7 @@ beforeEach(() => {
   h.sockets.length = 0
   h.uncaughtSocketErrors = 0
   h.rendererLogs.length = 0
+  h.rendererEvents.length = 0
   h.fallbackWrites.length = 0
   h.fallbackStreamCreations = 0
   h.axiosConfigs.length = 0
@@ -303,16 +306,18 @@ describe('mihomoLogs observer subscription and renderer filtering', () => {
     expect(h.fallbackWrites[1]).toContain('level=error msg="err-2"')
   })
 
-  it('clears Tailscale auth notifications on mihomoHotReloadConfig only after PUT /configs succeeds', async () => {
+  it('clears Tailscale auth notifications and notifies renderer on mihomoHotReloadConfig only after PUT /configs succeeds', async () => {
     const { mihomoHotReloadConfig } = await import('./mihomoApi')
 
     h.axiosPut.mockRejectedValueOnce(new Error('reload rejected'))
     await expect(mihomoHotReloadConfig()).rejects.toThrow('reload rejected')
     expect(h.clearTailscaleAuthNotifications).not.toHaveBeenCalled()
+    expect(h.rendererEvents).toEqual([])
 
     await mihomoHotReloadConfig()
     expect(h.generateProfile).toHaveBeenLastCalledWith()
     expect(h.clearTailscaleAuthNotifications).toHaveBeenCalledTimes(1)
+    expect(h.rendererEvents).toEqual(['groupsUpdated', 'rulesUpdated'])
   })
 
   it('connects axios and WebSockets via unix, pipe, and tcp ControllerEndpoint and invalidates cache on endpoint/secret change', async () => {
