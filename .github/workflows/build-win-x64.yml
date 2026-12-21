@@ -23,10 +23,17 @@ jobs:
           npm_config_arch: x64
           npm_config_target_arch: x64
         run: pnpm install
-      - name: Update Version for Dev Build
-        env:
-          GITHUB_EVENT_NAME: workflow_dispatch
-        run: node scripts/update-version.mjs
+      - name: Update Version for Custom Build
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs")
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"))
+            const base = pkg.version.replace(/-.*$/, "")
+            pkg.version = `${base}-txyh`
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n")
+            console.log(`Updated version to ${pkg.version}`)
+          '
       - name: Prepare
         env:
           npm_config_arch: x64
