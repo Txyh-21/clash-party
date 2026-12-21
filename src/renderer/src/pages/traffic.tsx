@@ -252,22 +252,20 @@ const TrafficPage: React.FC = () => {
           ))}
         </div>
 
-        {/* View tabs */}
-        <Tabs
-          size="sm"
-          selectedKey={activeView}
-          onSelectionChange={(k) => setActiveView(k as DataUsageType)}
-        >
-          {(Object.keys(viewLabels) as DataUsageType[]).map((v) => (
-            <Tab key={v} title={viewLabels[v]} />
-          ))}
-        </Tabs>
-
-        {/* Chart + Rankings */}
+        {/* Chart + View tabs + Rankings */}
         <div className="flex flex-col gap-3">
           <div className="h-60 w-full overflow-hidden rounded-xl border border-foreground/10 bg-content1 p-3 shadow-sm">
             <TrafficTrendChart data={trendData} bucketSizeMs={bucketSizeMs} />
           </div>
+          <Tabs
+            size="sm"
+            selectedKey={activeView}
+            onSelectionChange={(k) => setActiveView(k as DataUsageType)}
+          >
+            {(Object.keys(viewLabels) as DataUsageType[]).map((v) => (
+              <Tab key={v} title={viewLabels[v]} />
+            ))}
+          </Tabs>
           <div className="flex max-h-64 w-full flex-col overflow-hidden rounded-xl border border-foreground/10 bg-content1 p-3 shadow-sm">
             <TrafficRankings
               title={viewLabels[activeView]}
