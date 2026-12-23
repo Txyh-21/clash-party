@@ -15,12 +15,13 @@ import { useTranslation } from 'react-i18next'
 
 interface Props {
   version: string
+  tag?: string
   changelog: string
   onClose: () => void
 }
 
 const UpdaterModal: React.FC<Props> = (props) => {
-  const { version, changelog, onClose } = props
+  const { version, tag, changelog, onClose } = props
   const [downloading, setDownloading] = useState(false)
   const [progress, setProgress] = useState<{
     status: 'downloading' | 'verifying'
@@ -52,7 +53,10 @@ const UpdaterModal: React.FC<Props> = (props) => {
             size="sm"
             className="flex app-nodrag"
             onPress={() => {
-              open(`https://github.com/mihomo-party-org/mihomo-party/releases/tag/v${version}`)
+              const releaseTag = tag || `v${version}`
+              open(
+                `https://github.com/Txyh-21/clash-party/releases/tag/${encodeURIComponent(releaseTag)}`
+              )
             }}
           >
             {t('common.updater.goToDownload')}
@@ -101,7 +105,7 @@ const UpdaterModal: React.FC<Props> = (props) => {
               onPress={async () => {
                 try {
                   setDownloading(true)
-                  await downloadAndInstallUpdate(version)
+                  await downloadAndInstallUpdate(version, tag)
                   onClose()
                 } catch (e) {
                   toast.detailedError(String(e))
