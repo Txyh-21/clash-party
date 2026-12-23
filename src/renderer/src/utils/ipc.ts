@@ -206,7 +206,7 @@ interface IpcApi {
   copyEnv: (type: 'bash' | 'cmd' | 'powershell' | 'fish' | 'nushell') => Promise<void>
   // Update
   checkUpdate: () => Promise<IAppVersion | undefined>
-  downloadAndInstallUpdate: (version: string) => Promise<void>
+  downloadAndInstallUpdate: (version: string, releaseTag?: string) => Promise<void>
   getVersion: () => Promise<string>
   platform: () => Promise<NodeJS.Platform>
   fetchMihomoTags: (

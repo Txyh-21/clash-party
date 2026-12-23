@@ -32,7 +32,7 @@ const UpdaterButton: React.FC<Props> = (props) => {
     if (!latest || !shouldSilentlyUpdate || silentUpdateInProgress.current) return
 
     silentUpdateInProgress.current = true
-    void downloadAndInstallUpdate(latest.version).catch(() => {
+    void downloadAndInstallUpdate(latest.version, latest.tag).catch(() => {
       silentUpdateInProgress.current = false
     })
   }, [latest, shouldSilentlyUpdate])
@@ -45,6 +45,7 @@ const UpdaterButton: React.FC<Props> = (props) => {
         <Suspense fallback={null}>
           <UpdaterModal
             version={latest.version}
+            tag={latest.tag}
             changelog={latest.changelog}
             onClose={() => {
               setOpenModal(false)
