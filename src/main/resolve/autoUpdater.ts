@@ -16,12 +16,10 @@ import { checkAdminPrivileges } from '../core/manager'
 import { parse } from '../utils/yaml'
 import * as chromeRequest from '../utils/chromeRequest'
 
-const GITHUB_PROXIES = [
-  'https://gh-proxy.org',
-  'https://ghfast.top',
-  'https://down.clashparty.org',
-  'https://download.mihomo.party'
-]
+const UPDATE_REPO = 'Txyh-21/clash-party'
+const GITHUB_PROXIES = ['https://gh-proxy.org', 'https://ghfast.top']
+const SAFE_RELEASE_TAG_RE = /^[A-Za-z0-9._-]+$/
+const BUILD_TAG_TIMESTAMP_RE = /^win-x64-(\d{8})-(\d{4})Z-([a-f0-9]+)$/i
 
 let updateInstallPromise: Promise<void> | undefined
 
@@ -70,14 +68,50 @@ function updaterProxy(mixedPort: number): UpdaterProxy {
   return mixedPort ? { protocol: 'http', host: '127.0.0.1', port: mixedPort } : false
 }
 
+function getCurrentBuildTag(): string {
+  return typeof __BUILD_TAG__ === 'string' ? __BUILD_TAG__.trim() : ''
+}
+
+function resolveReleaseTag(version: string, tag?: string): string {
+  const releaseTag = tag?.trim() || `v${version}`
+  if (releaseTag === '.' || releaseTag === '..' || !SAFE_RELEASE_TAG_RE.test(releaseTag)) {
+    throw new Error(`Invalid release tag: ${releaseTag}`)
+  }
+  return releaseTag
+}
+
+function parseBuildTimestamp(tag: string): string | null {
+  const match = tag.match(BUILD_TAG_TIMESTAMP_RE)
+  return match ? `${match[1]}${match[2]}` : null
+}
+
+function isNewerRelease(
+  latest: IAppVersion,
+  currentVersion: string,
+  currentBuildTag: string
+): boolean {
+  const versionCmp = compareVersions(latest.version, currentVersion)
+  if (versionCmp !== 0) return versionCmp > 0
+
+  const latestTag = latest.tag?.trim()
+  if (!latestTag || !currentBuildTag || latestTag === currentBuildTag) return false
+
+  const latestTs = parseBuildTimestamp(latestTag)
+  const currentTs = parseBuildTimestamp(currentBuildTag)
+  if (latestTs && currentTs && latestTs !== currentTs) {
+    return latestTs > currentTs
+  }
+  return true
+}
+
 async function getGitHubAssetSha256(
-  version: string,
+  releaseTag: string,
   file: string,
   proxy: UpdaterProxy
 ): Promise<string> {
-  const releaseTag = encodeURIComponent(`v${version}`)
+  const encodedTag = encodeURIComponent(releaseTag)
   const res = await chromeRequest.get<GitHubRelease>(
-    `https://api.github.com/repos/mihomo-party-org/mihomo-party/releases/tags/${releaseTag}`,
+    `https://api.github.com/repos/${UPDATE_REPO}/releases/tags/${encodedTag}`,
     {
       headers: {
         Accept: 'application/vnd.github+json',
@@ -99,8 +133,7 @@ async function getGitHubAssetSha256(
 export async function checkUpdate(): Promise<IAppVersion | undefined> {
   const [{ 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed }, { githubProxy = '' }] =
     await Promise.all([getControledMihomoConfig(), getAppConfig()])
-  const githubUrl =
-    'https://github.com/mihomo-party-org/mihomo-party/releases/latest/download/latest.yml'
+  const githubUrl = `https://github.com/${UPDATE_REPO}/releases/latest/download/latest.yml`
   const res = await tryDownload(buildDownloadUrls(githubUrl, githubProxy), {
     headers: { 'Content-Type': 'application/octet-stream' },
     proxy: updaterProxy(mixedPort),
@@ -111,8 +144,12 @@ export async function checkUpdate(): Promise<IAppVersion | undefined> {
   if (!latest || typeof latest.version !== 'string') {
     throw new Error('Invalid latest.yml from update source')
   }
+  if (latest.tag !== undefined && typeof latest.tag !== 'string') {
+    throw new Error('Invalid release tag in latest.yml from update source')
+  }
   const currentVersion = app.getVersion()
-  if (compareVersions(latest.version, currentVersion) > 0) {
+  const currentBuildTag = getCurrentBuildTag()
+  if (isNewerRelease(latest, currentVersion, currentBuildTag)) {
     return latest
   } else {
     return undefined
@@ -137,20 +174,21 @@ function compareVersions(a: string, b: string): number {
   return 0
 }
 
-export function downloadAndInstallUpdate(version: string): Promise<void> {
+export function downloadAndInstallUpdate(version: string, releaseTag?: string): Promise<void> {
   if (updateInstallPromise) return updateInstallPromise
 
-  updateInstallPromise = installUpdate(version).catch((error) => {
+  updateInstallPromise = installUpdate(version, releaseTag).catch((error) => {
     updateInstallPromise = undefined
     throw error
   })
   return updateInstallPromise
 }
 
-async function installUpdate(version: string): Promise<void> {
+async function installUpdate(version: string, tag?: string): Promise<void> {
+  const resolvedTag = resolveReleaseTag(version, tag)
   const [{ 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed }, { githubProxy = '' }] =
     await Promise.all([getControledMihomoConfig(), getAppConfig()])
-  const githubBase = `https://github.com/mihomo-party-org/mihomo-party/releases/download/v${version}/`
+  const githubBase = `https://github.com/${UPDATE_REPO}/releases/download/${encodeURIComponent(resolvedTag)}/`
   const fileMap = {
     'win32-x64': `clash-party-windows-${version}-x64-setup.exe`,
     'win32-ia32': `clash-party-windows-${version}-ia32-setup.exe`,
@@ -176,12 +214,14 @@ async function installUpdate(version: string): Promise<void> {
       file = file.replace('macos', 'catalina')
     }
   }
+  const localFile = tag?.trim() ? `${resolvedTag}-${file}` : file
+  const localPath = path.join(dataDir(), localFile)
   const proxy = updaterProxy(mixedPort)
   try {
-    if (!existsSync(path.join(dataDir(), file))) {
+    if (!existsSync(localPath)) {
       let expectedHash: string
       try {
-        expectedHash = await getGitHubAssetSha256(version, file, proxy)
+        expectedHash = await getGitHubAssetSha256(resolvedTag, file, proxy)
       } catch (e) {
         await appLogger.warn(
           'Failed to get update SHA-256 from GitHub API, falling back to release checksum file',
@@ -216,11 +256,11 @@ async function installUpdate(version: string): Promise<void> {
       if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
         throw new Error(`File integrity check failed: expected ${expectedHash}, got ${actualHash}`)
       }
-      await writeFile(path.join(dataDir(), file), fileBuffer)
+      await writeFile(localPath, fileBuffer)
     }
     if (file.endsWith('.exe')) {
       try {
-        const installerPath = path.join(dataDir(), file)
+        const installerPath = localPath
         const installerArgs = ['/S', '--updated', '--force-run']
         const isAdmin = await checkAdminPrivileges()
 
@@ -250,7 +290,7 @@ async function installUpdate(version: string): Promise<void> {
 
         // Fallback: 尝试使用 shell.openPath 打开安装包
         try {
-          const openError = await shell.openPath(path.join(dataDir(), file))
+          const openError = await shell.openPath(localPath)
           if (openError) throw new Error(openError)
           await appLogger.info('Opened installer with shell.openPath as fallback')
         } catch (fallbackError) {
@@ -271,7 +311,7 @@ async function installUpdate(version: string): Promise<void> {
         'cmd',
         [
           '/C',
-          `"timeout /t 2 /nobreak >nul && "${path.join(dataDir(), '7za.exe')}" x -o"${exeDir()}" -y "${path.join(dataDir(), file)}" & start "" "${exePath()}""`
+          `"timeout /t 2 /nobreak >nul && "${path.join(dataDir(), '7za.exe')}" x -o"${exeDir()}" -y "${localPath}" & start "" "${exePath()}""`
         ],
         {
           shell: true,
@@ -283,18 +323,18 @@ async function installUpdate(version: string): Promise<void> {
     if (file.endsWith('.pkg')) {
       try {
         const execPromise = promisify(exec)
-        const shell = `installer -pkg ${path.join(dataDir(), file).replace(' ', '\\\\ ')} -target /`
+        const shell = `installer -pkg ${localPath.replace(' ', '\\\\ ')} -target /`
         const command = `do shell script "${shell}" with administrator privileges`
         await execPromise(`osascript -e '${command}'`)
         app.relaunch()
         app.quit()
       } catch {
-        shell.openPath(path.join(dataDir(), file))
+        shell.openPath(localPath)
       }
     }
   } catch (e) {
     await appLogger.error('Failed to download or install update', e)
-    await rm(path.join(dataDir(), file), { force: true }).catch((removeError) =>
+    await rm(localPath, { force: true }).catch((removeError) =>
       appLogger.warn('Failed to remove failed update file', removeError)
     )
     throw e

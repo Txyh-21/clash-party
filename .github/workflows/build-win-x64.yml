@@ -34,6 +34,17 @@ jobs:
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n")
             console.log(`Updated version to ${pkg.version}`)
           '
+      - name: Set Release Tag
+        id: release_meta
+        shell: bash
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          STAMP="$(date -u +%Y%m%d-%H%M)Z"
+          DISPLAY_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          TAG="win-x64-${STAMP}-${SHORT_SHA}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "name=Win x64 ${DISPLAY_TIME} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
+          echo "BUILD_TAG=${TAG}" >> "$GITHUB_ENV"
       - name: Prepare
         env:
           npm_config_arch: x64
@@ -49,27 +60,46 @@ jobs:
           npm_config_arch: x64
           npm_config_target_arch: x64
         run: pnpm exec electron-builder --publish never --win nsis --x64
+      - name: Generate Checksum and latest.yml
+        shell: bash
+        run: |
+          pnpm checksum setup.exe
+          node --input-type=module -e '
+            import { execSync } from "child_process"
+            import { readFileSync, writeFileSync } from "fs"
+            import yaml from "yaml"
+            const tag = process.env.BUILD_TAG
+            const version = JSON.parse(readFileSync("package.json", "utf8")).version
+            const exe = `clash-party-windows-${version}-x64-setup.exe`
+            const sha256 = readFileSync(`dist/${exe}.sha256`, "utf8").trim().split(/\s+/)[0]
+            let subject = ""
+            try {
+              subject = execSync("git log -1 --pretty=%s", { encoding: "utf8" }).trim()
+            } catch {}
+            const changelogLines = [`Build: \`${tag}\` (\`v${version}\`)`]
+            if (subject) changelogLines.push("", `- ${subject}`)
+            changelogLines.push("", `SHA-256: \`${sha256}\``)
+            writeFileSync(
+              "latest.yml",
+              yaml.stringify({ version, tag, changelog: changelogLines.join("\n") })
+            )
+          '
       - name: Upload Artifact
         uses: actions/upload-artifact@v6
         with:
           name: Windows x64 setup
           path: dist/clash-party-windows-*-x64-setup.exe
           if-no-files-found: error
-      - name: Set Release Tag
-        id: release_meta
-        shell: bash
-        run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-          STAMP="$(date -u +%Y%m%d-%H%M)Z"
-          DISPLAY_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
-          echo "tag=win-x64-${STAMP}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "name=Win x64 ${DISPLAY_TIME} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
           name: ${{ steps.release_meta.outputs.name }}
-          files: dist/clash-party-windows-*-x64-setup.exe
-          prerelease: true
+          files: |
+            dist/clash-party-windows-*-x64-setup.exe
+            dist/clash-party-windows-*-x64-setup.exe.sha256
+            latest.yml
+          prerelease: false
+          make_latest: 'true'
           draft: false
           token: ${{ secrets.GITHUB_TOKEN }}

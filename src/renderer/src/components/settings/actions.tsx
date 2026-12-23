@@ -23,6 +23,7 @@ const Actions: React.FC = () => {
   const { t } = useTranslation()
   const { appConfig } = useAppConfig()
   const [newVersion, setNewVersion] = useState('')
+  const [newTag, setNewTag] = useState<string | undefined>(undefined)
   const [changelog, setChangelog] = useState('')
   const [openUpdate, setOpenUpdate] = useState(false)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
@@ -34,6 +35,7 @@ const Actions: React.FC = () => {
         <UpdaterModal
           onClose={() => setOpenUpdate(false)}
           version={newVersion}
+          tag={newTag}
           changelog={changelog}
         />
       )}
@@ -66,9 +68,10 @@ const Actions: React.FC = () => {
                 if (version) {
                   const canSilentlyUpdate = platform === 'win32' || platform === 'darwin'
                   if (appConfig?.silentUpdate !== false && canSilentlyUpdate) {
-                    await downloadAndInstallUpdate(version.version)
+                    await downloadAndInstallUpdate(version.version, version.tag)
                   } else {
                     setNewVersion(version.version)
+                    setNewTag(version.tag)
                     setChangelog(version.changelog)
                     setOpenUpdate(true)
                   }
