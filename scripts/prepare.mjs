@@ -32,7 +32,7 @@ const arch = resolveTargetArch()
 const isCustomWinX64 = platform === 'win32' && arch === 'x64'
 
 async function fetchLatestCustomMihomoRelease() {
-  const url = `https://api.github.com/repos/${CUSTOM_MIHOMO_REPO}/releases?per_page=20`
+  const url = `https://api.github.com/repos/${CUSTOM_MIHOMO_REPO}/releases/latest`
   const headers = {
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
@@ -44,33 +44,31 @@ async function fetchLatestCustomMihomoRelease() {
   const response = await fetch(url, { method: 'GET', headers })
   if (!response.ok) {
     throw new Error(
-      `Failed to fetch ${CUSTOM_MIHOMO_REPO} releases: HTTP ${response.status} ${response.statusText}`
+      `Failed to fetch latest ${CUSTOM_MIHOMO_REPO} release: HTTP ${response.status} ${response.statusText}`
     )
   }
-  const releases = await response.json()
-  if (!Array.isArray(releases)) {
-    throw new Error(`Unexpected response from ${CUSTOM_MIHOMO_REPO} releases API`)
+  const release = await response.json()
+  if (!release || release.draft || release.prerelease || typeof release.tag_name !== 'string') {
+    throw new Error(`Invalid latest release from ${CUSTOM_MIHOMO_REPO}`)
   }
-  for (const release of releases) {
-    if (release?.draft) continue
-    const assets = Array.isArray(release?.assets) ? release.assets : []
-    const exeAsset = assets.find((asset) => asset?.name === CUSTOM_MIHOMO_WIN_X64_ASSET)
-    if (!exeAsset?.browser_download_url) continue
-    const sha256Asset = assets.find(
-      (asset) => asset?.name === `${CUSTOM_MIHOMO_WIN_X64_ASSET}.sha256`
+  const assets = Array.isArray(release.assets) ? release.assets : []
+  const exeAsset = assets.find((asset) => asset?.name === CUSTOM_MIHOMO_WIN_X64_ASSET)
+  if (!exeAsset?.browser_download_url) {
+    throw new Error(
+      `Latest release ${release.tag_name} in ${CUSTOM_MIHOMO_REPO} is missing ${CUSTOM_MIHOMO_WIN_X64_ASSET}`
     )
-    const digestMatch =
-      typeof exeAsset.digest === 'string' ? exeAsset.digest.match(/^sha256:([a-f\d]{64})$/i) : null
-    return {
-      tag: release.tag_name,
-      exeUrl: exeAsset.browser_download_url,
-      sha256Url: sha256Asset?.browser_download_url,
-      sha256Digest: digestMatch ? digestMatch[1].toLowerCase() : undefined
-    }
   }
-  throw new Error(
-    `No non-draft release containing ${CUSTOM_MIHOMO_WIN_X64_ASSET} found in ${CUSTOM_MIHOMO_REPO}`
+  const sha256Asset = assets.find(
+    (asset) => asset?.name === `${CUSTOM_MIHOMO_WIN_X64_ASSET}.sha256`
   )
+  const digestMatch =
+    typeof exeAsset.digest === 'string' ? exeAsset.digest.match(/^sha256:([a-f\d]{64})$/i) : null
+  return {
+    tag: release.tag_name,
+    exeUrl: exeAsset.browser_download_url,
+    sha256Url: sha256Asset?.browser_download_url,
+    sha256Digest: digestMatch ? digestMatch[1].toLowerCase() : undefined
+  }
 }
 
 async function resolveCustomMihomoSidecar(releaseInfo) {
