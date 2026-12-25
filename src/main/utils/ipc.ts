@@ -178,6 +178,7 @@ import { getAppInfo } from './app-info'
 import { logDir, rulePath } from './dirs'
 import {
   installMihomoCore,
+  installLatestCustomMihomoCore as installLatestCustomCore,
   installLocalMihomoCore as installLocalCore,
   getGitHubTags,
   clearVersionCache
@@ -224,6 +225,10 @@ async function fetchMihomoTags(
 async function installSpecificMihomoCore(version: string): Promise<void> {
   clearVersionCache('MetaCubeX', 'mihomo')
   return await installMihomoCore(version)
+}
+
+async function installLatestCustomMihomoCore(): Promise<string> {
+  return await installLatestCustomCore()
 }
 
 async function installLocalMihomoCore(filePath: string): Promise<string> {
@@ -400,6 +405,7 @@ const asyncHandlers: Record<string, AsyncFn> = {
   downloadAndInstallUpdate,
   fetchMihomoTags,
   installSpecificMihomoCore,
+  installLatestCustomMihomoCore,
   installLocalMihomoCore,
   clearMihomoVersionCache,
   // Backup

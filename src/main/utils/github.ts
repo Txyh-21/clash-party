@@ -7,7 +7,8 @@ import {
   renameSync,
   rmSync
 } from 'fs'
-import { copyFile, stat, writeFile } from 'fs/promises'
+import { createHash } from 'crypto'
+import { copyFile, readFile, stat, writeFile } from 'fs/promises'
 import { platform } from 'os'
 import { basename, join, resolve } from 'path'
 import { createGunzip } from 'zlib'
@@ -26,6 +27,10 @@ const GITHUB_PROXIES = [
   'https://down.clashparty.org',
   'https://download.mihomo.party'
 ]
+const CUSTOM_MIHOMO_REPO = 'Txyh-21/mihomo'
+const CUSTOM_MIHOMO_WIN_X64_ASSET = 'mihomo-windows-amd64.exe'
+const CUSTOM_GITHUB_PROXIES = ['https://gh-proxy.org', 'https://ghfast.top']
+const SAFE_RELEASE_TAG_RE = /^[A-Za-z0-9._-]+$/
 
 function cleanupTempFile(path: string): void {
   try {
@@ -35,10 +40,14 @@ function cleanupTempFile(path: string): void {
   }
 }
 
-function buildDownloadUrls(githubUrl: string, proxyPref = ''): string[] {
+function buildDownloadUrls(
+  githubUrl: string,
+  proxyPref = '',
+  proxies: string[] = GITHUB_PROXIES
+): string[] {
   if (proxyPref === 'direct') return [githubUrl]
   if (proxyPref && proxyPref !== 'auto') return [`${proxyPref}/${githubUrl}`]
-  return [...GITHUB_PROXIES.map((p) => `${p}/${githubUrl}`), githubUrl]
+  return [...proxies.map((p) => `${p}/${githubUrl}`), githubUrl]
 }
 
 export interface GitHubTag {
@@ -143,9 +152,13 @@ export function clearVersionCache(owner: string, repo: string): void {
  * @param url 下载 URL
  * @param outputPath 输出路径
  */
-export async function downloadGitHubAsset(url: string, outputPath: string): Promise<void> {
+export async function downloadGitHubAsset(
+  url: string,
+  outputPath: string,
+  proxies: string[] = GITHUB_PROXIES
+): Promise<void> {
   const { githubProxy = '' } = await getAppConfig()
-  const urls = buildDownloadUrls(url, githubProxy)
+  const urls = buildDownloadUrls(url, githubProxy, proxies)
   let lastError: unknown
   for (const candidate of urls) {
     try {
@@ -339,5 +352,136 @@ export async function installLocalMihomoCore(sourcePath: string): Promise<string
     throw new Error(
       `Failed to import local core: ${error instanceof Error ? error.message : String(error)}`
     )
+  }
+}
+
+interface GitHubReleaseAsset {
+  name?: string
+  browser_download_url?: string
+  digest?: string
+}
+
+interface GitHubReleaseItem {
+  tag_name?: string
+  name?: string
+  draft?: boolean
+  assets?: GitHubReleaseAsset[]
+}
+
+export interface CustomMihomoRelease {
+  tag: string
+  name: string
+  assetName: string
+  downloadUrl: string
+  sha256Url?: string
+  sha256Digest?: string
+}
+
+export async function getCustomMihomoReleases(): Promise<CustomMihomoRelease[]> {
+  const response = await chromeRequest.get<GitHubReleaseItem[]>(
+    `${GITHUB_API_CONFIG.BASE_URL}/repos/${CUSTOM_MIHOMO_REPO}/releases?per_page=20`,
+    {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': GITHUB_API_CONFIG.API_VERSION
+      },
+      responseType: 'json',
+      timeout: 10000
+    }
+  )
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`HTTP ${response.status} ${response.statusText}`)
+  }
+  if (!Array.isArray(response.data)) {
+    throw new Error(`Unexpected response from ${CUSTOM_MIHOMO_REPO} releases API`)
+  }
+
+  const results: CustomMihomoRelease[] = []
+  for (const release of response.data) {
+    if (release?.draft || typeof release?.tag_name !== 'string') continue
+    const assets = Array.isArray(release.assets) ? release.assets : []
+    const exeAsset = assets.find((asset) => asset?.name === CUSTOM_MIHOMO_WIN_X64_ASSET)
+    if (!exeAsset?.browser_download_url) continue
+    const sha256Asset = assets.find(
+      (asset) => asset?.name === `${CUSTOM_MIHOMO_WIN_X64_ASSET}.sha256`
+    )
+    const digestMatch =
+      typeof exeAsset.digest === 'string' ? exeAsset.digest.match(/^sha256:([a-f\d]{64})$/i) : null
+    results.push({
+      tag: release.tag_name,
+      name: typeof release.name === 'string' ? release.name : release.tag_name,
+      assetName: CUSTOM_MIHOMO_WIN_X64_ASSET,
+      downloadUrl: exeAsset.browser_download_url,
+      sha256Url: sha256Asset?.browser_download_url,
+      sha256Digest: digestMatch ? digestMatch[1].toLowerCase() : undefined
+    })
+  }
+  return results
+}
+
+export async function installLatestCustomMihomoCore(): Promise<string> {
+  const plat = platform()
+  const arch = process.arch
+  if (plat !== 'win32' || arch !== 'x64') {
+    throw new Error(`Unsupported platform "${plat}-${arch}" for ${CUSTOM_MIHOMO_REPO}`)
+  }
+
+  const releases = await getCustomMihomoReleases()
+  const release = releases[0]
+  if (!release) {
+    throw new Error(
+      `No release containing ${CUSTOM_MIHOMO_WIN_X64_ASSET} found in ${CUSTOM_MIHOMO_REPO}`
+    )
+  }
+  if (release.tag === '.' || release.tag === '..' || !SAFE_RELEASE_TAG_RE.test(release.tag)) {
+    throw new Error(`Invalid release tag: ${release.tag}`)
+  }
+
+  const coreDir = specificCoreDir()
+  mkdirSync(coreDir, { recursive: true })
+  const targetPath = join(coreDir, 'mihomo-specific.exe')
+  const stagingPath = `${targetPath}.download`
+  const sha256TempPath = `${stagingPath}.sha256`
+
+  try {
+    log.info(`Downloading custom mihomo core ${release.tag} from ${release.downloadUrl}`)
+    await downloadGitHubAsset(release.downloadUrl, stagingPath, CUSTOM_GITHUB_PROXIES)
+
+    let expectedHash = release.sha256Digest
+    if (!expectedHash && release.sha256Url) {
+      await downloadGitHubAsset(release.sha256Url, sha256TempPath, CUSTOM_GITHUB_PROXIES)
+      const token = (await readFile(sha256TempPath, 'utf8')).trim().split(/\s+/)[0]
+      if (!/^[a-f\d]{64}$/i.test(token)) {
+        throw new Error(`Invalid SHA-256 checksum format in ${release.sha256Url}`)
+      }
+      expectedHash = token.toLowerCase()
+    }
+
+    if (expectedHash) {
+      const actualHash = createHash('sha256')
+        .update(await readFile(stagingPath))
+        .digest('hex')
+      if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
+        throw new Error(
+          `SHA-256 mismatch for ${release.tag}: expected ${expectedHash}, got ${actualHash}`
+        )
+      }
+    }
+
+    if (existsSync(targetPath)) {
+      log.debug('Stopping core before replacing with latest custom core file')
+      await stopCore(true)
+    }
+    renameSync(stagingPath, targetPath)
+    log.info(`Successfully installed custom mihomo core ${release.tag}`)
+    return release.tag
+  } catch (error) {
+    cleanupTempFile(stagingPath)
+    log.error('Failed to install latest custom mihomo core', error)
+    throw new Error(
+      `Failed to install custom core: ${error instanceof Error ? error.message : String(error)}`
+    )
+  } finally {
+    cleanupTempFile(sha256TempPath)
   }
 }
