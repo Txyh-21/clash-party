@@ -46,6 +46,7 @@ import {
   fetchMihomoTags,
   getFilePath,
   installSpecificMihomoCore,
+  installLatestCustomMihomoCore,
   installLocalMihomoCore,
   clearMihomoVersionCache,
   mihomoUpgradeUI,
@@ -443,24 +444,26 @@ const Mihomo: React.FC = () => {
                 : 'border-gray-300 bg-gray-50/30 dark:border-gray-600 dark:bg-gray-800/20'
             }`}
           >
-            <SettingItem title={t('mihomo.enableSmartCore')} divider>
-              <Switch
-                size="sm"
-                isSelected={enableSmartCore}
-                color={enableSmartCore ? 'primary' : 'default'}
-                onValueChange={async (v) => {
-                  await patchAppConfig({ enableSmartCore: v })
-                  if (v && core !== 'mihomo-smart') {
-                    await handleConfigChangeWithRestart('core', 'mihomo-smart')
-                  } else if (!v && core === 'mihomo-smart') {
-                    await handleConfigChangeWithRestart('core', 'mihomo')
-                  }
-                }}
-              />
-            </SettingItem>
+            {platform !== 'win32' && (
+              <SettingItem title={t('mihomo.enableSmartCore')} divider>
+                <Switch
+                  size="sm"
+                  isSelected={enableSmartCore}
+                  color={enableSmartCore ? 'primary' : 'default'}
+                  onValueChange={async (v) => {
+                    await patchAppConfig({ enableSmartCore: v })
+                    if (v && core !== 'mihomo-smart') {
+                      await handleConfigChangeWithRestart('core', 'mihomo-smart')
+                    } else if (!v && core === 'mihomo-smart') {
+                      await handleConfigChangeWithRestart('core', 'mihomo')
+                    }
+                  }}
+                />
+              </SettingItem>
+            )}
 
             {/* Smart 覆写开关 */}
-            {enableSmartCore && core === 'mihomo-smart' && (
+            {platform !== 'win32' && enableSmartCore && core === 'mihomo-smart' && (
               <SettingItem
                 title={
                   <div className="flex items-center gap-2">
@@ -510,14 +513,28 @@ const Mihomo: React.FC = () => {
                     onPress={async () => {
                       try {
                         setUpgrading(true)
-                        await mihomoUpgrade()
-                        setTimeout(() => {
-                          PubSub.publish('mihomo-core-changed')
-                        }, 2000)
-                        if (platform !== 'win32' && !(await checkMihomoCorePermissions())) {
-                          new Notification(t('mihomo.coreAuthLost'), {
-                            body: t('mihomo.coreUpgradeSuccess')
+                        if (platform === 'win32') {
+                          const tag = await installLatestCustomMihomoCore()
+                          await patchAppConfig({
+                            core: 'mihomo-specific',
+                            specificVersion: tag
                           })
+                          await ensureTunPermissionsForSelectedCore()
+                          await restartCore()
+                          PubSub.publish('mihomo-core-changed')
+                          new Notification(t('mihomo.coreUpgradeSuccess'), {
+                            body: tag
+                          })
+                        } else {
+                          await mihomoUpgrade()
+                          setTimeout(() => {
+                            PubSub.publish('mihomo-core-changed')
+                          }, 2000)
+                          if (!(await checkMihomoCorePermissions())) {
+                            new Notification(t('mihomo.coreAuthLost'), {
+                              body: t('mihomo.coreUpgradeSuccess')
+                            })
+                          }
                         }
                       } catch (e) {
                         if (typeof e === 'string' && e.includes('already using latest version')) {
@@ -546,13 +563,14 @@ const Mihomo: React.FC = () => {
                   </Button>
                 </div>
               }
-              divider={enableSmartCore && core === 'mihomo-smart'}
+              divider={platform !== 'win32' && enableSmartCore && core === 'mihomo-smart'}
             >
               <Select
                 classNames={{
-                  trigger: enableSmartCore
-                    ? 'data-[hover=true]:bg-blue-100 dark:data-[hover=true]:bg-blue-900/50'
-                    : 'data-[hover=true]:bg-default-200'
+                  trigger:
+                    platform !== 'win32' && enableSmartCore
+                      ? 'data-[hover=true]:bg-blue-100 dark:data-[hover=true]:bg-blue-900/50'
+                      : 'data-[hover=true]:bg-default-200'
                 }}
                 className="w-37.5"
                 size="sm"
@@ -571,8 +589,10 @@ const Mihomo: React.FC = () => {
                 }}
               >
                 <SelectItem key="mihomo">{t(CoreMap['mihomo'])}</SelectItem>
-                <SelectItem key="mihomo-alpha">{t(CoreMap['mihomo-alpha'])}</SelectItem>
-                {enableSmartCore ? (
+                {platform !== 'win32' ? (
+                  <SelectItem key="mihomo-alpha">{t(CoreMap['mihomo-alpha'])}</SelectItem>
+                ) : null}
+                {platform !== 'win32' && enableSmartCore ? (
                   <SelectItem key="mihomo-smart">{t(CoreMap['mihomo-smart'])}</SelectItem>
                 ) : null}
                 <SelectItem key="mihomo-specific">{t(CoreMap['mihomo-specific'])}</SelectItem>
@@ -580,7 +600,7 @@ const Mihomo: React.FC = () => {
             </SettingItem>
 
             {/* Smart 内核配置项 */}
-            {enableSmartCore && core === 'mihomo-smart' && (
+            {platform !== 'win32' && enableSmartCore && core === 'mihomo-smart' && (
               <>
                 <SettingItem
                   title={
