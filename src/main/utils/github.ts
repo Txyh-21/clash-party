@@ -365,6 +365,7 @@ interface GitHubReleaseItem {
   tag_name?: string
   name?: string
   draft?: boolean
+  prerelease?: boolean
   assets?: GitHubReleaseAsset[]
 }
 
@@ -377,9 +378,9 @@ export interface CustomMihomoRelease {
   sha256Digest?: string
 }
 
-export async function getCustomMihomoReleases(): Promise<CustomMihomoRelease[]> {
-  const response = await chromeRequest.get<GitHubReleaseItem[]>(
-    `${GITHUB_API_CONFIG.BASE_URL}/repos/${CUSTOM_MIHOMO_REPO}/releases?per_page=20`,
+export async function getLatestCustomMihomoRelease(): Promise<CustomMihomoRelease> {
+  const response = await chromeRequest.get<GitHubReleaseItem>(
+    `${GITHUB_API_CONFIG.BASE_URL}/repos/${CUSTOM_MIHOMO_REPO}/releases/latest`,
     {
       headers: {
         Accept: 'application/vnd.github+json',
@@ -392,31 +393,31 @@ export async function getCustomMihomoReleases(): Promise<CustomMihomoRelease[]> 
   if (response.status < 200 || response.status >= 300) {
     throw new Error(`HTTP ${response.status} ${response.statusText}`)
   }
-  if (!Array.isArray(response.data)) {
-    throw new Error(`Unexpected response from ${CUSTOM_MIHOMO_REPO} releases API`)
+  const release = response.data
+  if (!release || release.draft || release.prerelease || typeof release.tag_name !== 'string') {
+    throw new Error(`Invalid latest release from ${CUSTOM_MIHOMO_REPO}`)
   }
 
-  const results: CustomMihomoRelease[] = []
-  for (const release of response.data) {
-    if (release?.draft || typeof release?.tag_name !== 'string') continue
-    const assets = Array.isArray(release.assets) ? release.assets : []
-    const exeAsset = assets.find((asset) => asset?.name === CUSTOM_MIHOMO_WIN_X64_ASSET)
-    if (!exeAsset?.browser_download_url) continue
-    const sha256Asset = assets.find(
-      (asset) => asset?.name === `${CUSTOM_MIHOMO_WIN_X64_ASSET}.sha256`
+  const assets = Array.isArray(release.assets) ? release.assets : []
+  const exeAsset = assets.find((asset) => asset?.name === CUSTOM_MIHOMO_WIN_X64_ASSET)
+  if (!exeAsset?.browser_download_url) {
+    throw new Error(
+      `Latest release ${release.tag_name} in ${CUSTOM_MIHOMO_REPO} is missing ${CUSTOM_MIHOMO_WIN_X64_ASSET}`
     )
-    const digestMatch =
-      typeof exeAsset.digest === 'string' ? exeAsset.digest.match(/^sha256:([a-f\d]{64})$/i) : null
-    results.push({
-      tag: release.tag_name,
-      name: typeof release.name === 'string' ? release.name : release.tag_name,
-      assetName: CUSTOM_MIHOMO_WIN_X64_ASSET,
-      downloadUrl: exeAsset.browser_download_url,
-      sha256Url: sha256Asset?.browser_download_url,
-      sha256Digest: digestMatch ? digestMatch[1].toLowerCase() : undefined
-    })
   }
-  return results
+  const sha256Asset = assets.find(
+    (asset) => asset?.name === `${CUSTOM_MIHOMO_WIN_X64_ASSET}.sha256`
+  )
+  const digestMatch =
+    typeof exeAsset.digest === 'string' ? exeAsset.digest.match(/^sha256:([a-f\d]{64})$/i) : null
+  return {
+    tag: release.tag_name,
+    name: typeof release.name === 'string' ? release.name : release.tag_name,
+    assetName: CUSTOM_MIHOMO_WIN_X64_ASSET,
+    downloadUrl: exeAsset.browser_download_url,
+    sha256Url: sha256Asset?.browser_download_url,
+    sha256Digest: digestMatch ? digestMatch[1].toLowerCase() : undefined
+  }
 }
 
 export async function installLatestCustomMihomoCore(): Promise<string> {
@@ -426,13 +427,7 @@ export async function installLatestCustomMihomoCore(): Promise<string> {
     throw new Error(`Unsupported platform "${plat}-${arch}" for ${CUSTOM_MIHOMO_REPO}`)
   }
 
-  const releases = await getCustomMihomoReleases()
-  const release = releases[0]
-  if (!release) {
-    throw new Error(
-      `No release containing ${CUSTOM_MIHOMO_WIN_X64_ASSET} found in ${CUSTOM_MIHOMO_REPO}`
-    )
-  }
+  const release = await getLatestCustomMihomoRelease()
   if (release.tag === '.' || release.tag === '..' || !SAFE_RELEASE_TAG_RE.test(release.tag)) {
     throw new Error(`Invalid release tag: ${release.tag}`)
   }

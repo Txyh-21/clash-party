@@ -172,70 +172,77 @@ describe('custom Txyh-21/mihomo updater', () => {
     }
   })
 
-  it('filters draft and non-win-amd64 releases while keeping prereleases', async () => {
+  it('fetches the formal latest release from /releases/latest', async () => {
     mocks.get.mockResolvedValue({
       status: 200,
-      data: [
-        {
-          tag_name: 'v1.19.36-draft',
-          draft: true,
-          assets: [
-            {
-              name: 'mihomo-windows-amd64.exe',
-              browser_download_url: 'https://example.com/draft.exe'
-            }
-          ]
-        },
-        {
-          tag_name: 'v1.19.35-linux-only',
-          draft: false,
-          assets: [
-            {
-              name: 'mihomo-linux-amd64.gz',
-              browser_download_url: 'https://example.com/linux.gz'
-            }
-          ]
-        },
-        {
-          tag_name: 'v1.19.35-proxy-ip-pool',
-          name: 'Mihomo Custom v1.19.35',
-          draft: false,
-          prerelease: true,
-          assets: [
-            {
-              name: 'mihomo-windows-amd64.exe',
-              browser_download_url:
-                'https://github.com/Txyh-21/mihomo/releases/download/v1.19.35-proxy-ip-pool/mihomo-windows-amd64.exe'
-            },
-            {
-              name: 'mihomo-windows-amd64.exe.sha256',
-              browser_download_url:
-                'https://github.com/Txyh-21/mihomo/releases/download/v1.19.35-proxy-ip-pool/mihomo-windows-amd64.exe.sha256'
-            }
-          ]
-        }
-      ]
+      data: {
+        tag_name: 'v1.19.36-r1',
+        name: 'Mihomo v1.19.36-r1 (Windows amd64)',
+        draft: false,
+        prerelease: false,
+        assets: [
+          {
+            name: 'mihomo-windows-amd64.exe',
+            browser_download_url:
+              'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe'
+          },
+          {
+            name: 'mihomo-windows-amd64.exe.sha256',
+            browser_download_url:
+              'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe.sha256'
+          }
+        ]
+      }
     })
 
-    const { getCustomMihomoReleases } = await import('./github')
-    const releases = await getCustomMihomoReleases()
+    const { getLatestCustomMihomoRelease } = await import('./github')
+    const release = await getLatestCustomMihomoRelease()
 
     expect(mocks.get).toHaveBeenCalledWith(
-      'https://api.github.com/repos/Txyh-21/mihomo/releases?per_page=20',
+      'https://api.github.com/repos/Txyh-21/mihomo/releases/latest',
       expect.anything()
     )
-    expect(releases).toEqual([
-      {
-        tag: 'v1.19.35-proxy-ip-pool',
-        name: 'Mihomo Custom v1.19.35',
-        assetName: 'mihomo-windows-amd64.exe',
-        downloadUrl:
-          'https://github.com/Txyh-21/mihomo/releases/download/v1.19.35-proxy-ip-pool/mihomo-windows-amd64.exe',
-        sha256Url:
-          'https://github.com/Txyh-21/mihomo/releases/download/v1.19.35-proxy-ip-pool/mihomo-windows-amd64.exe.sha256',
-        sha256Digest: undefined
+    expect(release).toEqual({
+      tag: 'v1.19.36-r1',
+      name: 'Mihomo v1.19.36-r1 (Windows amd64)',
+      assetName: 'mihomo-windows-amd64.exe',
+      downloadUrl:
+        'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe',
+      sha256Url:
+        'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe.sha256',
+      sha256Digest: undefined
+    })
+  })
+
+  it('rejects prerelease, draft, or releases missing mihomo-windows-amd64.exe', async () => {
+    const { getLatestCustomMihomoRelease } = await import('./github')
+
+    mocks.get.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        tag_name: 'v1.19.36-rc1',
+        draft: false,
+        prerelease: true,
+        assets: [
+          {
+            name: 'mihomo-windows-amd64.exe',
+            browser_download_url: 'https://example.com/rc.exe'
+          }
+        ]
       }
-    ])
+    })
+    await expect(getLatestCustomMihomoRelease()).rejects.toThrow('Invalid latest release')
+
+    mocks.get.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        tag_name: 'v1.19.36-r1',
+        draft: false,
+        prerelease: false,
+        assets: [{ name: 'mihomo-linux-amd64.gz', browser_download_url: 'https://example.com/a' }]
+      }
+    })
+    await expect(getLatestCustomMihomoRelease()).rejects.toThrow('missing mihomo-windows-amd64.exe')
   })
 
   it('downloads raw exe, verifies .sha256, stops existing core, and replaces mihomo-specific.exe', async () => {
@@ -251,22 +258,21 @@ describe('custom Txyh-21/mihomo updater', () => {
     mocks.get
       .mockResolvedValueOnce({
         status: 200,
-        data: [
-          {
-            tag_name: 'v1.19.35-proxy-ip-pool',
-            draft: false,
-            assets: [
-              {
-                name: 'mihomo-windows-amd64.exe',
-                browser_download_url: 'https://example.com/mihomo-windows-amd64.exe'
-              },
-              {
-                name: 'mihomo-windows-amd64.exe.sha256',
-                browser_download_url: 'https://example.com/mihomo-windows-amd64.exe.sha256'
-              }
-            ]
-          }
-        ]
+        data: {
+          tag_name: 'v1.19.36-r1',
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64.exe',
+              browser_download_url: 'https://example.com/mihomo-windows-amd64.exe'
+            },
+            {
+              name: 'mihomo-windows-amd64.exe.sha256',
+              browser_download_url: 'https://example.com/mihomo-windows-amd64.exe.sha256'
+            }
+          ]
+        }
       })
       .mockResolvedValueOnce({ status: 200, data: payload })
       .mockResolvedValueOnce({
@@ -277,7 +283,7 @@ describe('custom Txyh-21/mihomo updater', () => {
     const { installLatestCustomMihomoCore } = await import('./github')
     const installedTag = await installLatestCustomMihomoCore()
 
-    expect(installedTag).toBe('v1.19.35-proxy-ip-pool')
+    expect(installedTag).toBe('v1.19.36-r1')
     expect(mocks.stopCore).toHaveBeenCalledWith(true)
     expect(readFileSync(join(coreDir, 'mihomo-specific.exe'), 'utf8')).toBe('new custom mihomo exe')
     expect(readdirSync(coreDir)).toEqual(['mihomo-specific.exe'])
@@ -294,19 +300,18 @@ describe('custom Txyh-21/mihomo updater', () => {
     mocks.get
       .mockResolvedValueOnce({
         status: 200,
-        data: [
-          {
-            tag_name: 'v1.19.35-proxy-ip-pool',
-            draft: false,
-            assets: [
-              {
-                name: 'mihomo-windows-amd64.exe',
-                browser_download_url: 'https://example.com/mihomo-windows-amd64.exe',
-                digest: `sha256:${'0'.repeat(64)}`
-              }
-            ]
-          }
-        ]
+        data: {
+          tag_name: 'v1.19.36-r1',
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64.exe',
+              browser_download_url: 'https://example.com/mihomo-windows-amd64.exe',
+              digest: `sha256:${'0'.repeat(64)}`
+            }
+          ]
+        }
       })
       .mockResolvedValueOnce({ status: 200, data: Buffer.from('corrupted payload') })
 
@@ -323,18 +328,17 @@ describe('custom Txyh-21/mihomo updater', () => {
 
     mocks.get.mockResolvedValueOnce({
       status: 200,
-      data: [
-        {
-          tag_name: '../evil',
-          draft: false,
-          assets: [
-            {
-              name: 'mihomo-windows-amd64.exe',
-              browser_download_url: 'https://example.com/evil.exe'
-            }
-          ]
-        }
-      ]
+      data: {
+        tag_name: '../evil',
+        draft: false,
+        prerelease: false,
+        assets: [
+          {
+            name: 'mihomo-windows-amd64.exe',
+            browser_download_url: 'https://example.com/evil.exe'
+          }
+        ]
+      }
     })
 
     const { installLatestCustomMihomoCore } = await import('./github')
