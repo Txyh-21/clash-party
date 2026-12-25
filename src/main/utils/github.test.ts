@@ -9,6 +9,7 @@ import {
   statSync,
   writeFileSync
 } from 'fs'
+import { createHash } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { gzipSync } from 'zlib'
@@ -19,9 +20,14 @@ let testDir = ''
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
-  stopCore: vi.fn()
+  stopCore: vi.fn(),
+  platform: process.platform as NodeJS.Platform
 }))
 
+vi.mock('os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('os')>()
+  return { ...actual, platform: () => mocks.platform }
+})
 vi.mock('./chromeRequest', () => ({ get: mocks.get }))
 vi.mock('../core/manager', () => ({ stopCore: mocks.stopCore }))
 vi.mock('../config', () => ({ getAppConfig: () => Promise.resolve({ githubProxy: 'direct' }) }))
@@ -53,6 +59,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  mocks.platform = process.platform
   chmodSync(join(testDir, 'bundle', 'sidecar'), 0o755)
   rmSync(testDir, { recursive: true, force: true })
 })
@@ -152,6 +159,187 @@ describe('installLocalMihomoCore', () => {
     await expect(installLocalMihomoCore('')).rejects.toThrow('empty')
     await expect(installLocalMihomoCore(emptyPath)).rejects.toThrow('empty')
     await expect(installLocalMihomoCore(dirPath)).rejects.toThrow('not a file')
+    expect(mocks.stopCore).not.toHaveBeenCalled()
+  })
+})
+
+describe('custom Txyh-21/mihomo updater', () => {
+  const archDescriptor = Object.getOwnPropertyDescriptor(process, 'arch')
+
+  afterEach(() => {
+    if (archDescriptor) {
+      Object.defineProperty(process, 'arch', archDescriptor)
+    }
+  })
+
+  it('filters draft and non-win-amd64 releases while keeping prereleases', async () => {
+    mocks.get.mockResolvedValue({
+      status: 200,
+      data: [
+        {
+          tag_name: 'v1.19.36-draft',
+          draft: true,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64.exe',
+              browser_download_url: 'https://example.com/draft.exe'
+            }
+          ]
+        },
+        {
+          tag_name: 'v1.19.35-linux-only',
+          draft: false,
+          assets: [
+            {
+              name: 'mihomo-linux-amd64.gz',
+              browser_download_url: 'https://example.com/linux.gz'
+            }
+          ]
+        },
+        {
+          tag_name: 'v1.19.35-proxy-ip-pool',
+          name: 'Mihomo Custom v1.19.35',
+          draft: false,
+          prerelease: true,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64.exe',
+              browser_download_url:
+                'https://github.com/Txyh-21/mihomo/releases/download/v1.19.35-proxy-ip-pool/mihomo-windows-amd64.exe'
+            },
+            {
+              name: 'mihomo-windows-amd64.exe.sha256',
+              browser_download_url:
+                'https://github.com/Txyh-21/mihomo/releases/download/v1.19.35-proxy-ip-pool/mihomo-windows-amd64.exe.sha256'
+            }
+          ]
+        }
+      ]
+    })
+
+    const { getCustomMihomoReleases } = await import('./github')
+    const releases = await getCustomMihomoReleases()
+
+    expect(mocks.get).toHaveBeenCalledWith(
+      'https://api.github.com/repos/Txyh-21/mihomo/releases?per_page=20',
+      expect.anything()
+    )
+    expect(releases).toEqual([
+      {
+        tag: 'v1.19.35-proxy-ip-pool',
+        name: 'Mihomo Custom v1.19.35',
+        assetName: 'mihomo-windows-amd64.exe',
+        downloadUrl:
+          'https://github.com/Txyh-21/mihomo/releases/download/v1.19.35-proxy-ip-pool/mihomo-windows-amd64.exe',
+        sha256Url:
+          'https://github.com/Txyh-21/mihomo/releases/download/v1.19.35-proxy-ip-pool/mihomo-windows-amd64.exe.sha256',
+        sha256Digest: undefined
+      }
+    ])
+  })
+
+  it('downloads raw exe, verifies .sha256, stops existing core, and replaces mihomo-specific.exe', async () => {
+    mocks.platform = 'win32'
+    Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+
+    const coreDir = join(testDir, 'data', 'cores')
+    mkdirSync(coreDir, { recursive: true })
+    writeFileSync(join(coreDir, 'mihomo-specific.exe'), 'old core')
+
+    const payload = Buffer.from('new custom mihomo exe')
+    const hash = createHash('sha256').update(payload).digest('hex')
+    mocks.get
+      .mockResolvedValueOnce({
+        status: 200,
+        data: [
+          {
+            tag_name: 'v1.19.35-proxy-ip-pool',
+            draft: false,
+            assets: [
+              {
+                name: 'mihomo-windows-amd64.exe',
+                browser_download_url: 'https://example.com/mihomo-windows-amd64.exe'
+              },
+              {
+                name: 'mihomo-windows-amd64.exe.sha256',
+                browser_download_url: 'https://example.com/mihomo-windows-amd64.exe.sha256'
+              }
+            ]
+          }
+        ]
+      })
+      .mockResolvedValueOnce({ status: 200, data: payload })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: Buffer.from(`${hash}  mihomo-windows-amd64.exe\n`)
+      })
+
+    const { installLatestCustomMihomoCore } = await import('./github')
+    const installedTag = await installLatestCustomMihomoCore()
+
+    expect(installedTag).toBe('v1.19.35-proxy-ip-pool')
+    expect(mocks.stopCore).toHaveBeenCalledWith(true)
+    expect(readFileSync(join(coreDir, 'mihomo-specific.exe'), 'utf8')).toBe('new custom mihomo exe')
+    expect(readdirSync(coreDir)).toEqual(['mihomo-specific.exe'])
+  })
+
+  it('rejects mismatched SHA-256 without stopping or overwriting the existing core', async () => {
+    mocks.platform = 'win32'
+    Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+
+    const coreDir = join(testDir, 'data', 'cores')
+    mkdirSync(coreDir, { recursive: true })
+    writeFileSync(join(coreDir, 'mihomo-specific.exe'), 'existing good core')
+
+    mocks.get
+      .mockResolvedValueOnce({
+        status: 200,
+        data: [
+          {
+            tag_name: 'v1.19.35-proxy-ip-pool',
+            draft: false,
+            assets: [
+              {
+                name: 'mihomo-windows-amd64.exe',
+                browser_download_url: 'https://example.com/mihomo-windows-amd64.exe',
+                digest: `sha256:${'0'.repeat(64)}`
+              }
+            ]
+          }
+        ]
+      })
+      .mockResolvedValueOnce({ status: 200, data: Buffer.from('corrupted payload') })
+
+    const { installLatestCustomMihomoCore } = await import('./github')
+    await expect(installLatestCustomMihomoCore()).rejects.toThrow('SHA-256 mismatch')
+    expect(mocks.stopCore).not.toHaveBeenCalled()
+    expect(readFileSync(join(coreDir, 'mihomo-specific.exe'), 'utf8')).toBe('existing good core')
+    expect(readdirSync(coreDir)).toEqual(['mihomo-specific.exe'])
+  })
+
+  it('rejects unsafe release tags before downloading', async () => {
+    mocks.platform = 'win32'
+    Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+
+    mocks.get.mockResolvedValueOnce({
+      status: 200,
+      data: [
+        {
+          tag_name: '../evil',
+          draft: false,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64.exe',
+              browser_download_url: 'https://example.com/evil.exe'
+            }
+          ]
+        }
+      ]
+    })
+
+    const { installLatestCustomMihomoCore } = await import('./github')
+    await expect(installLatestCustomMihomoCore()).rejects.toThrow('Invalid release tag')
+    expect(mocks.get).toHaveBeenCalledTimes(1)
     expect(mocks.stopCore).not.toHaveBeenCalled()
   })
 })

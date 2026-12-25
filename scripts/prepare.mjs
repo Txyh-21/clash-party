@@ -1,4 +1,5 @@
 import fs from 'fs'
+import crypto from 'crypto'
 import AdmZip from 'adm-zip'
 import path from 'path'
 import zlib from 'zlib'
@@ -9,6 +10,8 @@ import { assertElfMachine, buildLinuxHelper } from './build-helper.mjs'
 const cwd = process.cwd()
 const TEMP_DIR = path.join(cwd, 'node_modules/.temp')
 const platform = process.platform
+const CUSTOM_MIHOMO_REPO = 'Txyh-21/mihomo'
+const CUSTOM_MIHOMO_WIN_X64_ASSET = 'mihomo-windows-amd64.exe'
 
 // 目标架构解析优先级：命令行参数 > npm_config_arch 环境变量 > 当前进程架构
 // CI 交叉编译（如 ubuntu x64 宿主构建 arm64 包）时，若参数未传递到位，
@@ -26,6 +29,101 @@ function resolveTargetArch() {
   return process.arch
 }
 const arch = resolveTargetArch()
+const isCustomWinX64 = platform === 'win32' && arch === 'x64'
+
+async function fetchLatestCustomMihomoRelease() {
+  const url = `https://api.github.com/repos/${CUSTOM_MIHOMO_REPO}/releases?per_page=20`
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'clash-party-prepare'
+  }
+  if (process.env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
+  }
+  const response = await fetch(url, { method: 'GET', headers })
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch ${CUSTOM_MIHOMO_REPO} releases: HTTP ${response.status} ${response.statusText}`
+    )
+  }
+  const releases = await response.json()
+  if (!Array.isArray(releases)) {
+    throw new Error(`Unexpected response from ${CUSTOM_MIHOMO_REPO} releases API`)
+  }
+  for (const release of releases) {
+    if (release?.draft) continue
+    const assets = Array.isArray(release?.assets) ? release.assets : []
+    const exeAsset = assets.find((asset) => asset?.name === CUSTOM_MIHOMO_WIN_X64_ASSET)
+    if (!exeAsset?.browser_download_url) continue
+    const sha256Asset = assets.find(
+      (asset) => asset?.name === `${CUSTOM_MIHOMO_WIN_X64_ASSET}.sha256`
+    )
+    const digestMatch =
+      typeof exeAsset.digest === 'string' ? exeAsset.digest.match(/^sha256:([a-f\d]{64})$/i) : null
+    return {
+      tag: release.tag_name,
+      exeUrl: exeAsset.browser_download_url,
+      sha256Url: sha256Asset?.browser_download_url,
+      sha256Digest: digestMatch ? digestMatch[1].toLowerCase() : undefined
+    }
+  }
+  throw new Error(
+    `No non-draft release containing ${CUSTOM_MIHOMO_WIN_X64_ASSET} found in ${CUSTOM_MIHOMO_REPO}`
+  )
+}
+
+async function resolveCustomMihomoSidecar(releaseInfo) {
+  const { tag, exeUrl, sha256Url, sha256Digest } = releaseInfo
+  const sidecarDir = path.join(cwd, 'extra', 'sidecar')
+  const sidecarPath = path.join(sidecarDir, 'mihomo.exe')
+  const tempDir = path.join(TEMP_DIR, 'mihomo')
+  const tempExe = path.join(tempDir, CUSTOM_MIHOMO_WIN_X64_ASSET)
+
+  fs.mkdirSync(sidecarDir, { recursive: true })
+  // win32-x64 only bundles the user's own mihomo binary; clear any leftover third-party cores.
+  for (const file of ['mihomo.exe', 'mihomo-alpha.exe', 'mihomo-smart.exe']) {
+    fs.rmSync(path.join(sidecarDir, file), { force: true })
+  }
+
+  fs.mkdirSync(tempDir, { recursive: true })
+  try {
+    console.log(`[INFO]: Downloading custom mihomo ${tag} from ${exeUrl}`)
+    await downloadFile(exeUrl, tempExe)
+
+    let expectedHash = sha256Digest
+    if (!expectedHash && sha256Url) {
+      const shaResponse = await fetch(sha256Url, { method: 'GET' })
+      if (!shaResponse.ok) {
+        throw new Error(
+          `Failed to download SHA-256 checksum: HTTP ${shaResponse.status} ${shaResponse.statusText}`
+        )
+      }
+      const token = (await shaResponse.text()).trim().split(/\s+/)[0]
+      if (/^[a-f\d]{64}$/i.test(token)) {
+        expectedHash = token.toLowerCase()
+      } else {
+        throw new Error(`Invalid SHA-256 checksum format in ${sha256Url}`)
+      }
+    }
+
+    if (expectedHash) {
+      const actualHash = crypto.createHash('sha256').update(fs.readFileSync(tempExe)).digest('hex')
+      if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
+        throw new Error(`SHA-256 mismatch for ${tag}: expected ${expectedHash}, got ${actualHash}`)
+      }
+      console.log(`[INFO]: Verified SHA-256 for custom mihomo ${tag}`)
+    }
+
+    fs.renameSync(tempExe, sidecarPath)
+    console.log(`[INFO]: Custom mihomo ${tag} installed to "${sidecarPath}"`)
+  } catch (err) {
+    fs.rmSync(sidecarPath, { force: true })
+    throw err
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+}
 
 /* ======= mihomo alpha======= */
 const MIHOMO_ALPHA_VERSION_URL =
@@ -487,17 +585,22 @@ const tasks = [
   {
     name: 'mihomo-alpha',
     func: () => getLatestAlphaVersion().then(() => resolveSidecar(MihomoAlpha())),
-    retry: 5
+    retry: 5,
+    skip: isCustomWinX64
   },
   {
     name: 'mihomo',
-    func: () => getLatestReleaseVersion().then(() => resolveSidecar(mihomo())),
+    func: () =>
+      isCustomWinX64
+        ? fetchLatestCustomMihomoRelease().then((info) => resolveCustomMihomoSidecar(info))
+        : getLatestReleaseVersion().then(() => resolveSidecar(mihomo())),
     retry: 5
   },
   {
     name: 'mihomo-smart',
     func: () => getLatestSmartVersion().then(() => resolveSidecar(mihomoSmart())),
-    retry: 5
+    retry: 5,
+    skip: isCustomWinX64
   },
   { name: 'mmdb', func: resolveMmdb, retry: 5 },
   { name: 'metadb', func: resolveMetadb, retry: 5 },
@@ -560,6 +663,7 @@ const tasks = [
 async function runTask() {
   const task = tasks.shift()
   if (!task) return
+  if (task.skip) return runTask()
   if (task.winOnly && platform !== 'win32') return runTask()
   if (task.linuxOnly && platform !== 'linux') return runTask()
   if (task.unixOnly && platform === 'win32') return runTask()

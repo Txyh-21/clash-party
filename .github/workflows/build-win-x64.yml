@@ -49,6 +49,7 @@ jobs:
         env:
           npm_config_arch: x64
           npm_config_target_arch: x64
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm prepare --x64
       - name: Build Renderer & Main
         env:

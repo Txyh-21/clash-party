@@ -43,6 +43,14 @@ export async function getAppConfig(force = false): Promise<IAppConfig> {
       const mergedConfig = deepMerge(cloneDefaultConfig(), parsedConfig || {})
       mergedConfig.maxLogFileSize = normalizeMaxLogFileSizeMB(mergedConfig.maxLogFileSize)
       mergedConfig.yamlMaxAliasCount = normalizeYamlMaxAliasCount(mergedConfig.yamlMaxAliasCount)
+      if (
+        process.platform === 'win32' &&
+        process.arch === 'x64' &&
+        (mergedConfig.core === 'mihomo-alpha' || mergedConfig.core === 'mihomo-smart')
+      ) {
+        mergedConfig.core = 'mihomo'
+        mergedConfig.enableSmartCore = false
+      }
       ensureMcpToken(mergedConfig)
       if (JSON.stringify(mergedConfig) !== JSON.stringify(parsedConfig)) {
         await atomicWriteFile(appConfigPath(), stringify(mergedConfig))
