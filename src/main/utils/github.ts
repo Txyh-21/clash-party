@@ -378,6 +378,24 @@ export interface CustomMihomoRelease {
   sha256Digest?: string
 }
 
+function parseExpectedSha256(content: string, assetName: string): string | undefined {
+  const lines = content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  for (const line of lines) {
+    const match = line.match(/^([a-f\d]{64})\s+\*?(.+)$/i)
+    if (match && basename(match[2].replace(/\\/g, '/')) === assetName) {
+      return match[1].toLowerCase()
+    }
+  }
+  if (lines.length === 1) {
+    const token = lines[0].split(/\s+/)[0]
+    if (/^[a-f\d]{64}$/i.test(token)) return token.toLowerCase()
+  }
+  return undefined
+}
+
 export async function getLatestCustomMihomoRelease(): Promise<CustomMihomoRelease> {
   const response = await chromeRequest.get<GitHubReleaseItem>(
     `${GITHUB_API_CONFIG.BASE_URL}/repos/${CUSTOM_MIHOMO_REPO}/releases/latest`,
@@ -399,22 +417,31 @@ export async function getLatestCustomMihomoRelease(): Promise<CustomMihomoReleas
   }
 
   const assets = Array.isArray(release.assets) ? release.assets : []
-  const exeAsset = assets.find((asset) => asset?.name === CUSTOM_MIHOMO_WIN_X64_ASSET)
-  if (!exeAsset?.browser_download_url) {
+  const exactZipName = `mihomo-windows-amd64-${release.tag_name}.zip`
+  const selectedAsset =
+    assets.find((asset) => asset?.name === exactZipName) ||
+    assets.find(
+      (asset) =>
+        typeof asset?.name === 'string' && /^mihomo-windows-amd64.*\.zip$/i.test(asset.name)
+    ) ||
+    assets.find((asset) => asset?.name === CUSTOM_MIHOMO_WIN_X64_ASSET)
+  if (!selectedAsset?.browser_download_url || typeof selectedAsset.name !== 'string') {
     throw new Error(
-      `Latest release ${release.tag_name} in ${CUSTOM_MIHOMO_REPO} is missing ${CUSTOM_MIHOMO_WIN_X64_ASSET}`
+      `Latest release ${release.tag_name} in ${CUSTOM_MIHOMO_REPO} is missing ${CUSTOM_MIHOMO_WIN_X64_ASSET} or zip archive`
     )
   }
-  const sha256Asset = assets.find(
-    (asset) => asset?.name === `${CUSTOM_MIHOMO_WIN_X64_ASSET}.sha256`
-  )
+  const sha256Asset =
+    assets.find((asset) => asset?.name === `${selectedAsset.name}.sha256`) ||
+    assets.find((asset) => asset?.name === 'SHA256SUMS.txt')
   const digestMatch =
-    typeof exeAsset.digest === 'string' ? exeAsset.digest.match(/^sha256:([a-f\d]{64})$/i) : null
+    typeof selectedAsset.digest === 'string'
+      ? selectedAsset.digest.match(/^sha256:([a-f\d]{64})$/i)
+      : null
   return {
     tag: release.tag_name,
     name: typeof release.name === 'string' ? release.name : release.tag_name,
-    assetName: CUSTOM_MIHOMO_WIN_X64_ASSET,
-    downloadUrl: exeAsset.browser_download_url,
+    assetName: selectedAsset.name,
+    downloadUrl: selectedAsset.browser_download_url,
     sha256Url: sha256Asset?.browser_download_url,
     sha256Digest: digestMatch ? digestMatch[1].toLowerCase() : undefined
   }
@@ -435,32 +462,55 @@ export async function installLatestCustomMihomoCore(): Promise<string> {
   const coreDir = specificCoreDir()
   mkdirSync(coreDir, { recursive: true })
   const targetPath = join(coreDir, 'mihomo-specific.exe')
+  const isZip = release.assetName.toLowerCase().endsWith('.zip')
+  const downloadPath = isZip ? `${targetPath}.download.zip` : `${targetPath}.download`
   const stagingPath = `${targetPath}.download`
   const sha256TempPath = `${stagingPath}.sha256`
 
   try {
-    log.info(`Downloading custom mihomo core ${release.tag} from ${release.downloadUrl}`)
-    await downloadGitHubAsset(release.downloadUrl, stagingPath, CUSTOM_GITHUB_PROXIES)
+    log.info(
+      `Downloading custom mihomo core ${release.tag} (${release.assetName}) from ${release.downloadUrl}`
+    )
+    await downloadGitHubAsset(release.downloadUrl, downloadPath, CUSTOM_GITHUB_PROXIES)
 
     let expectedHash = release.sha256Digest
     if (!expectedHash && release.sha256Url) {
       await downloadGitHubAsset(release.sha256Url, sha256TempPath, CUSTOM_GITHUB_PROXIES)
-      const token = (await readFile(sha256TempPath, 'utf8')).trim().split(/\s+/)[0]
-      if (!/^[a-f\d]{64}$/i.test(token)) {
-        throw new Error(`Invalid SHA-256 checksum format in ${release.sha256Url}`)
+      expectedHash = parseExpectedSha256(await readFile(sha256TempPath, 'utf8'), release.assetName)
+      if (!expectedHash) {
+        throw new Error(
+          `No SHA-256 checksum found for ${release.assetName} in ${release.sha256Url}`
+        )
       }
-      expectedHash = token.toLowerCase()
     }
 
     if (expectedHash) {
       const actualHash = createHash('sha256')
-        .update(await readFile(stagingPath))
+        .update(await readFile(downloadPath))
         .digest('hex')
       if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
         throw new Error(
           `SHA-256 mismatch for ${release.tag}: expected ${expectedHash}, got ${actualHash}`
         )
       }
+    }
+
+    if (isZip) {
+      const zip = new AdmZip(downloadPath)
+      const entry = zip
+        .getEntries()
+        .find(
+          (e) =>
+            !e.isDirectory &&
+            (e.entryName === CUSTOM_MIHOMO_WIN_X64_ASSET ||
+              e.entryName.replace(/\\/g, '/').endsWith(`/${CUSTOM_MIHOMO_WIN_X64_ASSET}`))
+        )
+      if (!entry) {
+        throw new Error(
+          `Executable ${CUSTOM_MIHOMO_WIN_X64_ASSET} not found in ${release.assetName}`
+        )
+      }
+      await writeFile(stagingPath, entry.getData())
     }
 
     if (existsSync(targetPath)) {
@@ -477,6 +527,7 @@ export async function installLatestCustomMihomoCore(): Promise<string> {
       `Failed to install custom core: ${error instanceof Error ? error.message : String(error)}`
     )
   } finally {
+    if (isZip) cleanupTempFile(downloadPath)
     cleanupTempFile(sha256TempPath)
   }
 }
