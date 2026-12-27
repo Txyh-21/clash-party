@@ -514,17 +514,23 @@ const Mihomo: React.FC = () => {
                       try {
                         setUpgrading(true)
                         if (platform === 'win32') {
-                          const tag = await installLatestCustomMihomoCore()
-                          await patchAppConfig({
-                            core: 'mihomo-specific',
-                            specificVersion: tag
-                          })
-                          await ensureTunPermissionsForSelectedCore()
-                          await restartCore()
-                          PubSub.publish('mihomo-core-changed')
-                          new Notification(t('mihomo.coreUpgradeSuccess'), {
-                            body: tag
-                          })
+                          const result = await installLatestCustomMihomoCore()
+                          if (!result.updated) {
+                            new Notification(t('mihomo.alreadyLatestVersion'), {
+                              body: result.tag
+                            })
+                          } else {
+                            await patchAppConfig({
+                              core: 'mihomo-specific',
+                              specificVersion: result.tag
+                            })
+                            await ensureTunPermissionsForSelectedCore()
+                            await restartCore()
+                            PubSub.publish('mihomo-core-changed')
+                            new Notification(t('mihomo.coreUpgradeSuccess'), {
+                              body: result.tag
+                            })
+                          }
                         } else {
                           await mihomoUpgrade()
                           setTimeout(() => {

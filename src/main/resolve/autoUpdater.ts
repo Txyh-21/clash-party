@@ -1,4 +1,4 @@
-import { copyFile, rm, writeFile } from 'fs/promises'
+import { copyFile, readdir, readFile, rename, rm, writeFile } from 'fs/promises'
 import path from 'path'
 import { existsSync } from 'fs'
 import os from 'os'
@@ -15,11 +15,20 @@ import { DEFAULT_MIHOMO_PORTS } from '../../shared/appConfig'
 import { checkAdminPrivileges } from '../core/manager'
 import { parse } from '../utils/yaml'
 import * as chromeRequest from '../utils/chromeRequest'
+import { downloadWithBlockMap } from './differentialUpdater'
 
 const UPDATE_REPO = 'Txyh-21/clash-party'
 const GITHUB_PROXIES = ['https://gh-proxy.org', 'https://ghfast.top']
 const SAFE_RELEASE_TAG_RE = /^[A-Za-z0-9._-]+$/
 const BUILD_TAG_TIMESTAMP_RE = /^win-x64-(\d{8})-(\d{4})Z-([a-f0-9]+)$/i
+const UPDATER_BASE_META_FILE = 'updater-base.json'
+
+interface UpdaterBaseMeta {
+  tag: string
+  file: string
+  localFile: string
+  blockmapFile?: string
+}
 
 let updateInstallPromise: Promise<void> | undefined
 
@@ -184,6 +193,133 @@ export function downloadAndInstallUpdate(version: string, releaseTag?: string): 
   return updateInstallPromise
 }
 
+function isSafeSingleFileName(name: string | undefined): name is string {
+  return (
+    typeof name === 'string' &&
+    name.length > 0 &&
+    name !== '.' &&
+    name !== '..' &&
+    !name.includes('/') &&
+    !name.includes('\\') &&
+    SAFE_RELEASE_TAG_RE.test(name)
+  )
+}
+
+function buildRangeCandidateUrls(githubUrl: string, proxyPref = ''): string[] {
+  if (proxyPref === 'direct') return [githubUrl]
+  if (proxyPref && proxyPref !== 'auto') return [`${proxyPref}/${githubUrl}`]
+  // Prefer direct GitHub CDN first because third-party proxies do not always honor HTTP Range/206.
+  return [githubUrl, ...GITHUB_PROXIES.map((p) => `${p}/${githubUrl}`)]
+}
+
+async function tryDownloadBuffer(
+  urls: string[],
+  proxy: UpdaterProxy,
+  timeout = 15000
+): Promise<Buffer | undefined> {
+  try {
+    const res = await tryDownload(urls, { proxy, responseType: 'arraybuffer', timeout })
+    return Buffer.from(res.data as ArrayBuffer)
+  } catch {
+    return undefined
+  }
+}
+
+function createRangeDownloader(
+  githubUrl: string,
+  githubProxy: string,
+  proxy: UpdaterProxy
+): (start: number, end: number) => Promise<Buffer> {
+  let candidateUrls = buildRangeCandidateUrls(githubUrl, githubProxy)
+  return async (start: number, end: number): Promise<Buffer> => {
+    const expectedLen = end - start + 1
+    let lastError: unknown
+    for (const url of candidateUrls) {
+      try {
+        const res = await chromeRequest.get(url, {
+          proxy,
+          responseType: 'arraybuffer',
+          timeout: 30000,
+          headers: { Range: `bytes=${start}-${end}` }
+        })
+        if (res.status !== 206) {
+          throw new Error(`Expected HTTP 206 for Range request, got ${res.status}: ${url}`)
+        }
+        const buf = Buffer.from(res.data as ArrayBuffer)
+        if (buf.length !== expectedLen) {
+          throw new Error(
+            `Range size mismatch for ${url}: expected ${expectedLen}, got ${buf.length}`
+          )
+        }
+        // Pin the working URL so subsequent ranges avoid retrying failing mirrors.
+        candidateUrls = [url]
+        return buf
+      } catch (e) {
+        lastError = e
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(`Range request failed for bytes=${start}-${end}`)
+  }
+}
+
+async function loadUpdaterBaseMeta(): Promise<UpdaterBaseMeta | undefined> {
+  try {
+    const metaPath = path.join(dataDir(), UPDATER_BASE_META_FILE)
+    if (!existsSync(metaPath)) return undefined
+    const parsed = JSON.parse(await readFile(metaPath, 'utf8')) as Partial<UpdaterBaseMeta>
+    if (
+      !isSafeSingleFileName(parsed.tag) ||
+      !isSafeSingleFileName(parsed.file) ||
+      !isSafeSingleFileName(parsed.localFile)
+    ) {
+      return undefined
+    }
+    const basePath = path.join(dataDir(), parsed.localFile)
+    if (!existsSync(basePath)) return undefined
+    return {
+      tag: parsed.tag,
+      file: parsed.file,
+      localFile: parsed.localFile,
+      blockmapFile: isSafeSingleFileName(parsed.blockmapFile) ? parsed.blockmapFile : undefined
+    }
+  } catch {
+    return undefined
+  }
+}
+
+async function saveUpdaterBaseMeta(
+  meta: UpdaterBaseMeta,
+  previousMeta: UpdaterBaseMeta | undefined,
+  blockmapBuffer: Buffer | undefined
+): Promise<void> {
+  try {
+    if (blockmapBuffer && meta.blockmapFile) {
+      await writeFile(path.join(dataDir(), meta.blockmapFile), blockmapBuffer)
+    }
+    await writeFile(path.join(dataDir(), UPDATER_BASE_META_FILE), JSON.stringify(meta, null, 2))
+    const keep = new Set(
+      [
+        meta.localFile,
+        meta.blockmapFile,
+        previousMeta?.localFile,
+        previousMeta?.blockmapFile
+      ].filter((name): name is string => Boolean(name))
+    )
+    const entries = await readdir(dataDir())
+    for (const entry of entries) {
+      if (keep.has(entry)) continue
+      const isOldInstaller = /^.*clash-party-windows-.*-setup\.exe(?:\.blockmap)?$/i.test(entry)
+      if (isOldInstaller) {
+        await rm(path.join(dataDir(), entry), { force: true }).catch(() => {})
+      }
+    }
+  } catch (e) {
+    await appLogger.warn('Failed to persist differential updater metadata', e)
+  }
+}
+
 async function installUpdate(version: string, tag?: string): Promise<void> {
   const resolvedTag = resolveReleaseTag(version, tag)
   const [{ 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed }, { githubProxy = '' }] =
@@ -216,6 +352,8 @@ async function installUpdate(version: string, tag?: string): Promise<void> {
   }
   const localFile = tag?.trim() ? `${resolvedTag}-${file}` : file
   const localPath = path.join(dataDir(), localFile)
+  const partialPath = `${localPath}.partial`
+  const blockmapFile = file.endsWith('.exe') ? `${localFile}.blockmap` : undefined
   const proxy = updaterProxy(mixedPort)
   try {
     if (!existsSync(localPath)) {
@@ -233,30 +371,108 @@ async function installUpdate(version: string, tag?: string): Promise<void> {
         )
         expectedHash = (sha256Res.data as string).trim().split(/\s+/)[0]
       }
-      // 进度只允许单调递增，避免多代理重试导致进度回退抽搐
+
       let lastPercent = -1
-      const res = await tryDownload(buildDownloadUrls(`${githubBase}${file}`, githubProxy), {
-        responseType: 'arraybuffer',
-        timeout: 0,
-        proxy,
-        headers: { 'Content-Type': 'application/octet-stream' },
-        onProgress: (loaded: number, total: number) => {
-          const percent = Math.round((loaded / total) * 100)
-          if (percent <= lastPercent) return
-          lastPercent = percent
-          mainWindow?.webContents.send('updateDownloadProgress', {
-            status: 'downloading',
-            percent
-          })
-        }
-      })
-      mainWindow?.webContents.send('updateDownloadProgress', { status: 'verifying' })
-      const fileBuffer = Buffer.from(res.data as ArrayBuffer)
-      const actualHash = createHash('sha256').update(fileBuffer).digest('hex')
-      if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
-        throw new Error(`File integrity check failed: expected ${expectedHash}, got ${actualHash}`)
+      const sendProgress = (loaded: number, total: number): void => {
+        const percent = Math.round((loaded / total) * 100)
+        if (percent <= lastPercent) return
+        lastPercent = percent
+        mainWindow?.webContents.send('updateDownloadProgress', {
+          status: 'downloading',
+          percent
+        })
       }
-      await writeFile(localPath, fileBuffer)
+
+      let newBlockMapBuffer: Buffer | undefined
+      let downloadedDifferentially = false
+      const baseMeta = file.endsWith('.exe') ? await loadUpdaterBaseMeta() : undefined
+
+      if (file.endsWith('.exe') && baseMeta && baseMeta.localFile !== localFile) {
+        try {
+          const oldInstallerPath = path.join(dataDir(), baseMeta.localFile)
+          newBlockMapBuffer = await tryDownloadBuffer(
+            buildDownloadUrls(`${githubBase}${file}.blockmap`, githubProxy),
+            proxy
+          )
+          let oldBlockMapBuffer: Buffer | undefined
+          if (baseMeta.blockmapFile) {
+            const oldBlockMapPath = path.join(dataDir(), baseMeta.blockmapFile)
+            if (existsSync(oldBlockMapPath)) {
+              oldBlockMapBuffer = await readFile(oldBlockMapPath).catch(() => undefined)
+            }
+          }
+          if (!oldBlockMapBuffer) {
+            const oldBlockMapUrl = `https://github.com/${UPDATE_REPO}/releases/download/${encodeURIComponent(baseMeta.tag)}/${baseMeta.file}.blockmap`
+            oldBlockMapBuffer = await tryDownloadBuffer(
+              buildDownloadUrls(oldBlockMapUrl, githubProxy),
+              proxy
+            )
+          }
+          if (oldBlockMapBuffer && newBlockMapBuffer) {
+            const diffResult = await downloadWithBlockMap({
+              oldInstallerPath,
+              oldBlockMapBuffer,
+              newBlockMapBuffer,
+              outputPath: partialPath,
+              expectedSha256: expectedHash,
+              downloadRange: createRangeDownloader(`${githubBase}${file}`, githubProxy, proxy),
+              onProgress: sendProgress
+            })
+            mainWindow?.webContents.send('updateDownloadProgress', { status: 'verifying' })
+            await rename(partialPath, localPath)
+            downloadedDifferentially = true
+            await appLogger.info(
+              `Differential update succeeded: downloaded ${(diffResult.downloadBytes / 1024 / 1024).toFixed(2)} MB / ${(diffResult.totalSize / 1024 / 1024).toFixed(2)} MB`
+            )
+          }
+        } catch (diffError) {
+          await rm(partialPath, { force: true }).catch(() => {})
+          await appLogger.warn(
+            'Differential update failed, falling back to full installer download',
+            diffError
+          )
+          lastPercent = -1
+        }
+      }
+
+      if (!downloadedDifferentially) {
+        // 进度只允许单调递增，避免多代理重试导致进度回退抽搐
+        const res = await tryDownload(buildDownloadUrls(`${githubBase}${file}`, githubProxy), {
+          responseType: 'arraybuffer',
+          timeout: 0,
+          proxy,
+          headers: { 'Content-Type': 'application/octet-stream' },
+          onProgress: sendProgress
+        })
+        mainWindow?.webContents.send('updateDownloadProgress', { status: 'verifying' })
+        const fileBuffer = Buffer.from(res.data as ArrayBuffer)
+        const actualHash = createHash('sha256').update(fileBuffer).digest('hex')
+        if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
+          throw new Error(
+            `File integrity check failed: expected ${expectedHash}, got ${actualHash}`
+          )
+        }
+        await writeFile(localPath, fileBuffer)
+      }
+
+      if (file.endsWith('.exe')) {
+        if (!newBlockMapBuffer) {
+          newBlockMapBuffer = await tryDownloadBuffer(
+            buildDownloadUrls(`${githubBase}${file}.blockmap`, githubProxy),
+            proxy
+          )
+        }
+        await saveUpdaterBaseMeta(
+          {
+            tag: resolvedTag,
+            file,
+            localFile,
+            blockmapFile: newBlockMapBuffer ? blockmapFile : undefined
+          },
+          baseMeta,
+          newBlockMapBuffer
+        )
+      }
     }
     if (file.endsWith('.exe')) {
       try {

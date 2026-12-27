@@ -22,7 +22,14 @@ vi.mock('electron', () => ({
 }))
 vi.mock('child_process', () => ({ spawn: h.spawn, exec: vi.fn(), execSync: vi.fn() }))
 vi.mock('fs', () => ({ existsSync: h.existsSync }))
-vi.mock('fs/promises', () => ({ copyFile: vi.fn(), rm: vi.fn(async () => {}), writeFile: vi.fn() }))
+vi.mock('fs/promises', () => ({
+  copyFile: vi.fn(),
+  readdir: vi.fn(async () => []),
+  readFile: vi.fn(),
+  rename: vi.fn(async () => {}),
+  rm: vi.fn(async () => {}),
+  writeFile: vi.fn()
+}))
 vi.mock('os', () => ({ default: { release: () => '10.0.22631' } }))
 vi.mock('i18next', () => ({ default: { t: (key: string) => key } }))
 vi.mock('../window', () => ({ mainWindow: null }))

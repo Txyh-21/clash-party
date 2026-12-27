@@ -447,7 +447,27 @@ export async function getLatestCustomMihomoRelease(): Promise<CustomMihomoReleas
   }
 }
 
-export async function installLatestCustomMihomoCore(): Promise<string> {
+export interface CurrentCustomMihomoCore {
+  core?: string
+  specificVersion?: string
+  runningVersion?: string
+}
+
+export interface CustomMihomoInstallResult {
+  tag: string
+  updated: boolean
+}
+
+function matchesReleaseTag(versionStr: string | undefined, tag: string): boolean {
+  if (!versionStr) return false
+  const normalizedVer = versionStr.trim().toLowerCase()
+  const normalizedTag = tag.trim().toLowerCase()
+  return normalizedVer === normalizedTag || normalizedVer.startsWith(`${normalizedTag}-`)
+}
+
+export async function installLatestCustomMihomoCore(
+  current?: CurrentCustomMihomoCore
+): Promise<CustomMihomoInstallResult> {
   const plat = platform()
   const arch = process.arch
   if (plat !== 'win32' || arch !== 'x64') {
@@ -457,6 +477,14 @@ export async function installLatestCustomMihomoCore(): Promise<string> {
   const release = await getLatestCustomMihomoRelease()
   if (release.tag === '.' || release.tag === '..' || !SAFE_RELEASE_TAG_RE.test(release.tag)) {
     throw new Error(`Invalid release tag: ${release.tag}`)
+  }
+
+  const alreadyUpToDate =
+    (current?.core === 'mihomo-specific' && current.specificVersion === release.tag) ||
+    matchesReleaseTag(current?.runningVersion, release.tag)
+  if (alreadyUpToDate) {
+    log.info(`Custom mihomo core is already up to date: ${release.tag}`)
+    return { tag: release.tag, updated: false }
   }
 
   const coreDir = specificCoreDir()
@@ -519,7 +547,7 @@ export async function installLatestCustomMihomoCore(): Promise<string> {
     }
     renameSync(stagingPath, targetPath)
     log.info(`Successfully installed custom mihomo core ${release.tag}`)
-    return release.tag
+    return { tag: release.tag, updated: true }
   } catch (error) {
     cleanupTempFile(stagingPath)
     log.error('Failed to install latest custom mihomo core', error)
