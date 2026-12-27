@@ -259,14 +259,80 @@ describe('custom Txyh-21/mihomo updater', () => {
       .mockResolvedValueOnce({ status: 200, data: Buffer.from(sums) })
 
     const { installLatestCustomMihomoCore } = await import('./github')
-    const installedTag = await installLatestCustomMihomoCore()
+    const result = await installLatestCustomMihomoCore()
 
-    expect(installedTag).toBe('v1.19.36-r1')
+    expect(result).toEqual({ tag: 'v1.19.36-r1', updated: true })
     expect(mocks.stopCore).toHaveBeenCalledWith(true)
     expect(readFileSync(join(coreDir, 'mihomo-specific.exe'), 'utf8')).toBe(
       'zipped custom mihomo exe'
     )
     expect(readdirSync(coreDir)).toEqual(['mihomo-specific.exe'])
+  })
+
+  it('skips downloading when running version or specificVersion already matches latest tag', async () => {
+    mocks.platform = 'win32'
+    Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+
+    mocks.get.mockResolvedValue({
+      status: 200,
+      data: {
+        tag_name: 'v1.19.36-r1',
+        draft: false,
+        prerelease: false,
+        assets: [
+          {
+            name: 'mihomo-windows-amd64-v1.19.36-r1.zip',
+            browser_download_url: 'https://example.com/mihomo-windows-amd64-v1.19.36-r1.zip'
+          }
+        ]
+      }
+    })
+
+    const { installLatestCustomMihomoCore } = await import('./github')
+
+    await expect(
+      installLatestCustomMihomoCore({ core: 'mihomo', runningVersion: 'v1.19.36-r1-96365d75' })
+    ).resolves.toEqual({ tag: 'v1.19.36-r1', updated: false })
+
+    await expect(
+      installLatestCustomMihomoCore({ core: 'mihomo-specific', specificVersion: 'v1.19.36-r1' })
+    ).resolves.toEqual({ tag: 'v1.19.36-r1', updated: false })
+
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    expect(mocks.stopCore).not.toHaveBeenCalled()
+  })
+
+  it('does not treat v1.19.36-r10 as matching v1.19.36-r1', async () => {
+    mocks.platform = 'win32'
+    Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+
+    const zip = new AdmZip()
+    zip.addFile('mihomo-windows-amd64.exe', Buffer.from('r1 exe'))
+    const zipBuffer = zip.toBuffer()
+    const zipHash = createHash('sha256').update(zipBuffer).digest('hex')
+
+    mocks.get
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          tag_name: 'v1.19.36-r1',
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64-v1.19.36-r1.zip',
+              browser_download_url: 'https://example.com/mihomo-windows-amd64-v1.19.36-r1.zip',
+              digest: `sha256:${zipHash}`
+            }
+          ]
+        }
+      })
+      .mockResolvedValueOnce({ status: 200, data: zipBuffer })
+
+    const { installLatestCustomMihomoCore } = await import('./github')
+    await expect(
+      installLatestCustomMihomoCore({ core: 'mihomo', runningVersion: 'v1.19.36-r10-abcd1234' })
+    ).resolves.toEqual({ tag: 'v1.19.36-r1', updated: true })
   })
 
   it('rejects prerelease, draft, or releases missing mihomo-windows-amd64.exe', async () => {
@@ -336,9 +402,9 @@ describe('custom Txyh-21/mihomo updater', () => {
       })
 
     const { installLatestCustomMihomoCore } = await import('./github')
-    const installedTag = await installLatestCustomMihomoCore()
+    const result = await installLatestCustomMihomoCore()
 
-    expect(installedTag).toBe('v1.19.36-r1')
+    expect(result).toEqual({ tag: 'v1.19.36-r1', updated: true })
     expect(mocks.stopCore).toHaveBeenCalledWith(true)
     expect(readFileSync(join(coreDir, 'mihomo-specific.exe'), 'utf8')).toBe('new custom mihomo exe')
     expect(readdirSync(coreDir)).toEqual(['mihomo-specific.exe'])

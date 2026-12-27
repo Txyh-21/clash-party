@@ -227,8 +227,16 @@ async function installSpecificMihomoCore(version: string): Promise<void> {
   return await installMihomoCore(version)
 }
 
-async function installLatestCustomMihomoCore(): Promise<string> {
-  return await installLatestCustomCore()
+async function installLatestCustomMihomoCore(): Promise<{ tag: string; updated: boolean }> {
+  const [config, running] = await Promise.all([
+    getAppConfig(),
+    mihomoVersion().catch(() => undefined)
+  ])
+  return await installLatestCustomCore({
+    core: config.core,
+    specificVersion: config.specificVersion,
+    runningVersion: running?.version
+  })
 }
 
 async function installLocalMihomoCore(filePath: string): Promise<string> {
