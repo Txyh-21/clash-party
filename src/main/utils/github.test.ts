@@ -172,7 +172,7 @@ describe('custom Txyh-21/mihomo updater', () => {
     }
   })
 
-  it('fetches the formal latest release from /releases/latest', async () => {
+  it('prefers the versioned zip archive and SHA256SUMS.txt from /releases/latest', async () => {
     mocks.get.mockResolvedValue({
       status: 200,
       data: {
@@ -187,9 +187,14 @@ describe('custom Txyh-21/mihomo updater', () => {
               'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe'
           },
           {
-            name: 'mihomo-windows-amd64.exe.sha256',
+            name: 'mihomo-windows-amd64-v1.19.36-r1.zip',
             browser_download_url:
-              'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe.sha256'
+              'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64-v1.19.36-r1.zip'
+          },
+          {
+            name: 'SHA256SUMS.txt',
+            browser_download_url:
+              'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/SHA256SUMS.txt'
           }
         ]
       }
@@ -205,13 +210,63 @@ describe('custom Txyh-21/mihomo updater', () => {
     expect(release).toEqual({
       tag: 'v1.19.36-r1',
       name: 'Mihomo v1.19.36-r1 (Windows amd64)',
-      assetName: 'mihomo-windows-amd64.exe',
+      assetName: 'mihomo-windows-amd64-v1.19.36-r1.zip',
       downloadUrl:
-        'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe',
-      sha256Url:
-        'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe.sha256',
+        'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64-v1.19.36-r1.zip',
+      sha256Url: 'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/SHA256SUMS.txt',
       sha256Digest: undefined
     })
+  })
+
+  it('downloads zip archive, verifies SHA256SUMS.txt, extracts exe, stops core, and cleans up', async () => {
+    mocks.platform = 'win32'
+    Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+
+    const coreDir = join(testDir, 'data', 'cores')
+    mkdirSync(coreDir, { recursive: true })
+    writeFileSync(join(coreDir, 'mihomo-specific.exe'), 'old core')
+
+    const zip = new AdmZip()
+    zip.addFile('mihomo-windows-amd64.exe', Buffer.from('zipped custom mihomo exe'))
+    const zipBuffer = zip.toBuffer()
+    const zipHash = createHash('sha256').update(zipBuffer).digest('hex')
+    const sums = `${'a'.repeat(64)}  mihomo-windows-amd64.exe\n${zipHash}  mihomo-windows-amd64-v1.19.36-r1.zip\n`
+
+    mocks.get
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          tag_name: 'v1.19.36-r1',
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64.exe',
+              browser_download_url: 'https://example.com/mihomo-windows-amd64.exe'
+            },
+            {
+              name: 'mihomo-windows-amd64-v1.19.36-r1.zip',
+              browser_download_url: 'https://example.com/mihomo-windows-amd64-v1.19.36-r1.zip'
+            },
+            {
+              name: 'SHA256SUMS.txt',
+              browser_download_url: 'https://example.com/SHA256SUMS.txt'
+            }
+          ]
+        }
+      })
+      .mockResolvedValueOnce({ status: 200, data: zipBuffer })
+      .mockResolvedValueOnce({ status: 200, data: Buffer.from(sums) })
+
+    const { installLatestCustomMihomoCore } = await import('./github')
+    const installedTag = await installLatestCustomMihomoCore()
+
+    expect(installedTag).toBe('v1.19.36-r1')
+    expect(mocks.stopCore).toHaveBeenCalledWith(true)
+    expect(readFileSync(join(coreDir, 'mihomo-specific.exe'), 'utf8')).toBe(
+      'zipped custom mihomo exe'
+    )
+    expect(readdirSync(coreDir)).toEqual(['mihomo-specific.exe'])
   })
 
   it('rejects prerelease, draft, or releases missing mihomo-windows-amd64.exe', async () => {
@@ -245,7 +300,7 @@ describe('custom Txyh-21/mihomo updater', () => {
     await expect(getLatestCustomMihomoRelease()).rejects.toThrow('missing mihomo-windows-amd64.exe')
   })
 
-  it('downloads raw exe, verifies .sha256, stops existing core, and replaces mihomo-specific.exe', async () => {
+  it('falls back to raw exe when no zip archive is present', async () => {
     mocks.platform = 'win32'
     Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
 
