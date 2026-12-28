@@ -1,6 +1,11 @@
 name: Build Win x64
 on:
   workflow_dispatch:
+    inputs:
+      notes:
+        description: 'Optional changelog override (defaults to RELEASE_NOTES.md or git log)'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -69,28 +74,46 @@ jobs:
           npm_config_arch: x64
           npm_config_target_arch: x64
         run: pnpm exec electron-builder --publish never --win nsis --x64
-      - name: Generate Checksum and latest.yml
+      - name: Generate Release Notes, Checksum and latest.yml
         shell: bash
+        env:
+          INPUT_NOTES: ${{ inputs.notes }}
         run: |
+          set -euo pipefail
           pnpm checksum setup.exe
-          node --input-type=module -e '
-            import { execSync } from "child_process"
+
+          NOTES_FILE="${RUNNER_TEMP}/release_notes.md"
+          if [[ -n "${INPUT_NOTES}" ]]; then
+            printf '%s\n' "${INPUT_NOTES}" > "${NOTES_FILE}"
+          elif [[ -s RELEASE_NOTES.md ]]; then
+            cp RELEASE_NOTES.md "${NOTES_FILE}"
+          else
+            PREV_TAG="$(git tag --list 'v*-txyh*' 'win-x64-*' --sort=-creatordate | grep -vxF "${BUILD_TAG}" | head -n 1 || true)"
+            {
+              echo "### 本次更新内容（${BUILD_TAG}）"
+              echo ""
+              if [[ -n "${PREV_TAG}" ]]; then
+                git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD"
+              else
+                git log -1 --pretty=format:'- %s (`%h`)'
+              fi
+              echo ""
+            } > "${NOTES_FILE}"
+          fi
+          echo "NOTES_FILE=${NOTES_FILE}" >> "$GITHUB_ENV"
+
+          NOTES_FILE="${NOTES_FILE}" node --input-type=module -e '
             import { readFileSync, writeFileSync } from "fs"
             import yaml from "yaml"
             const tag = process.env.BUILD_TAG
             const version = JSON.parse(readFileSync("package.json", "utf8")).version
             const exe = `clash-party-windows-${version}-x64-setup.exe`
             const sha256 = readFileSync(`dist/${exe}.sha256`, "utf8").trim().split(/\s+/)[0]
-            let subject = ""
-            try {
-              subject = execSync("git log -1 --pretty=%s", { encoding: "utf8" }).trim()
-            } catch {}
-            const changelogLines = [`Build: \`${tag}\` (\`v${version}\`)`]
-            if (subject) changelogLines.push("", `- ${subject}`)
-            changelogLines.push("", `SHA-256: \`${sha256}\``)
+            const notes = readFileSync(process.env.NOTES_FILE, "utf8").trim()
+            const changelog = `${notes}\n\nSHA-256: \`${sha256}\``
             writeFileSync(
               "latest.yml",
-              yaml.stringify({ version, tag, changelog: changelogLines.join("\n") })
+              yaml.stringify({ version, tag, changelog })
             )
           '
       - name: Upload Artifact
@@ -104,6 +127,7 @@ jobs:
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
           name: ${{ steps.release_meta.outputs.name }}
+          body_path: ${{ env.NOTES_FILE }}
           files: |
             dist/clash-party-windows-*-x64-setup.exe
             dist/clash-party-windows-*-x64-setup.exe.sha256
