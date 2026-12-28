@@ -11,6 +11,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
       - name: Setup Node.js
@@ -23,27 +26,32 @@ jobs:
           npm_config_arch: x64
           npm_config_target_arch: x64
         run: pnpm install
-      - name: Update Version for Custom Build
-        shell: bash
-        run: |
-          node -e '
-            const fs = require("fs")
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"))
-            const base = pkg.version.replace(/-.*$/, "")
-            pkg.version = `${base}-txyh`
-            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n")
-            console.log(`Updated version to ${pkg.version}`)
-          '
-      - name: Set Release Tag
+      - name: Derive Version and Release Tag
         id: release_meta
         shell: bash
         run: |
+          set -euo pipefail
+          BASE_VER="$(node -p 'JSON.parse(require("fs").readFileSync("package.json", "utf8")).version.replace(/-.*$/, "")')"
+          if ! git rev-parse -q --verify "refs/tags/v${BASE_VER}-txyh" >/dev/null; then
+            CUSTOM_VERSION="${BASE_VER}-txyh"
+          else
+            LAST_REV="$(git tag --list "v${BASE_VER}-txyh.*" | sed -E "s/^v${BASE_VER//./\\.}-txyh\.([0-9]+)$/\1/" | sort -n | tail -n 1 || true)"
+            NEXT_REV="$(( ${LAST_REV:-1} + 1 ))"
+            CUSTOM_VERSION="${BASE_VER}-txyh.${NEXT_REV}"
+          fi
+          TAG="v${CUSTOM_VERSION}"
           SHORT_SHA="${GITHUB_SHA::7}"
-          STAMP="$(date -u +%Y%m%d-%H%M)Z"
-          DISPLAY_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
-          TAG="win-x64-${STAMP}-${SHORT_SHA}"
+
+          CUSTOM_VERSION="${CUSTOM_VERSION}" node -e '
+            const fs = require("fs")
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"))
+            pkg.version = process.env.CUSTOM_VERSION
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n")
+            console.log(`Updated version to ${pkg.version}`)
+          '
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "name=Win x64 ${DISPLAY_TIME} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
+          echo "name=Clash Party ${TAG} (Win x64, ${SHORT_SHA})" >> "$GITHUB_OUTPUT"
           echo "BUILD_TAG=${TAG}" >> "$GITHUB_ENV"
       - name: Prepare
         env:

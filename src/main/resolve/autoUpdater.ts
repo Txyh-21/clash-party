@@ -165,20 +165,32 @@ export async function checkUpdate(): Promise<IAppVersion | undefined> {
   }
 }
 
+function parseTxyhRevision(version: string): number | null {
+  const match = version.trim().match(/-txyh(?:\.(\d+))?$/i)
+  if (!match) return null
+  return match[1] ? parseInt(match[1], 10) : 1
+}
+
 // 1:新 -1:旧 0:相同
 function compareVersions(a: string, b: string): number {
   const parsePart = (part: string) => {
-    const numPart = part.split('-')[0]
-    const num = parseInt(numPart, 10)
+    const num = parseInt(part, 10)
     return isNaN(num) ? 0 : num
   }
-  const v1 = a.replace(/^v/, '').split('.').map(parsePart)
-  const v2 = b.replace(/^v/, '').split('.').map(parsePart)
+  const parseBase = (version: string) =>
+    version.trim().replace(/^v/i, '').split('-')[0].split('.').map(parsePart)
+  const v1 = parseBase(a)
+  const v2 = parseBase(b)
   for (let i = 0; i < Math.max(v1.length, v2.length); i++) {
     const num1 = v1[i] || 0
     const num2 = v2[i] || 0
     if (num1 > num2) return 1
     if (num1 < num2) return -1
+  }
+  const rev1 = parseTxyhRevision(a)
+  const rev2 = parseTxyhRevision(b)
+  if (rev1 !== null && rev2 !== null && rev1 !== rev2) {
+    return rev1 > rev2 ? 1 : -1
   }
   return 0
 }
