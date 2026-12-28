@@ -37,13 +37,9 @@ jobs:
         run: |
           set -euo pipefail
           BASE_VER="$(node -p 'JSON.parse(require("fs").readFileSync("package.json", "utf8")).version.replace(/-.*$/, "")')"
-          if ! git rev-parse -q --verify "refs/tags/v${BASE_VER}-txyh" >/dev/null; then
-            CUSTOM_VERSION="${BASE_VER}-txyh"
-          else
-            LAST_REV="$(git tag --list "v${BASE_VER}-txyh.*" | sed -E "s/^v${BASE_VER//./\\.}-txyh\.([0-9]+)$/\1/" | sort -n | tail -n 1 || true)"
-            NEXT_REV="$(( ${LAST_REV:-1} + 1 ))"
-            CUSTOM_VERSION="${BASE_VER}-txyh.${NEXT_REV}"
-          fi
+          LAST_K="$(git tag --list "v${BASE_VER}-*-txyh" | sed -nE "s/^v${BASE_VER//./\\.}-([0-9]+)-txyh$/\1/p" | sort -n | tail -n 1 || true)"
+          NEXT_K="$(( ${LAST_K:-0} + 1 ))"
+          CUSTOM_VERSION="${BASE_VER}-${NEXT_K}-txyh"
           TAG="v${CUSTOM_VERSION}"
 
           CUSTOM_VERSION="${CUSTOM_VERSION}" node -e '
@@ -55,7 +51,7 @@ jobs:
           '
 
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "name=Clash Party ${TAG} (Windows x64)" >> "$GITHUB_OUTPUT"
+          echo "name=${TAG}" >> "$GITHUB_OUTPUT"
           echo "BUILD_TAG=${TAG}" >> "$GITHUB_ENV"
       - name: Prepare
         env:
