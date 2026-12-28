@@ -166,9 +166,12 @@ export async function checkUpdate(): Promise<IAppVersion | undefined> {
 }
 
 function parseTxyhRevision(version: string): number | null {
-  const match = version.trim().match(/-txyh(?:\.(\d+))?$/i)
-  if (!match) return null
-  return match[1] ? parseInt(match[1], 10) : 1
+  const trimmed = version.trim()
+  const indexedMatch = trimmed.match(/-(\d+)-txyh$/i)
+  if (indexedMatch) return parseInt(indexedMatch[1], 10)
+  const legacyMatch = trimmed.match(/-txyh(?:\.(\d+))?$/i)
+  if (legacyMatch) return legacyMatch[1] ? parseInt(legacyMatch[1], 10) : 1
+  return null
 }
 
 // 1:新 -1:旧 0:相同
