@@ -13,11 +13,12 @@ const h = vi.hoisted(() => ({
   info: vi.fn(),
   warn: vi.fn(),
   error: vi.fn(),
-  get: vi.fn()
+  get: vi.fn(),
+  getVersion: vi.fn(() => '2.0.0')
 }))
 
 vi.mock('electron', () => ({
-  app: { getVersion: () => '2.0.0', quit: h.quit },
+  app: { getVersion: h.getVersion, quit: h.quit },
   shell: { openPath: h.openPath }
 }))
 vi.mock('child_process', () => ({ spawn: h.spawn, exec: vi.fn(), execSync: vi.fn() }))
@@ -76,6 +77,7 @@ beforeEach(async () => {
   h.info.mockResolvedValue(undefined)
   h.warn.mockResolvedValue(undefined)
   h.error.mockResolvedValue(undefined)
+  h.getVersion.mockReturnValue('2.0.0')
   autoUpdater = await import('./autoUpdater')
 })
 
@@ -250,5 +252,77 @@ describe('checkUpdate against Txyh-21/clash-party', () => {
     })
 
     await expect(autoUpdater.checkUpdate()).resolves.toBeUndefined()
+  })
+
+  it('detects newer -txyh.<N> revisions on the same upstream base version', async () => {
+    h.getVersion.mockReturnValue('2.0.6-txyh')
+    vi.stubGlobal('__BUILD_TAG__', 'v2.0.6-txyh')
+    h.getAppConfig.mockResolvedValue({ githubProxy: 'direct' })
+    h.get.mockResolvedValueOnce({
+      status: 200,
+      data: 'version: 2.0.6-txyh.2\ntag: v2.0.6-txyh.2\nchangelog: rev2\n'
+    })
+
+    await expect(autoUpdater.checkUpdate()).resolves.toEqual({
+      version: '2.0.6-txyh.2',
+      tag: 'v2.0.6-txyh.2',
+      changelog: 'rev2'
+    })
+
+    h.getVersion.mockReturnValue('2.0.6-txyh.2')
+    vi.stubGlobal('__BUILD_TAG__', 'v2.0.6-txyh.2')
+    h.get.mockResolvedValueOnce({
+      status: 200,
+      data: 'version: 2.0.6-txyh.10\ntag: v2.0.6-txyh.10\nchangelog: rev10\n'
+    })
+
+    await expect(autoUpdater.checkUpdate()).resolves.toEqual({
+      version: '2.0.6-txyh.10',
+      tag: 'v2.0.6-txyh.10',
+      changelog: 'rev10'
+    })
+  })
+
+  it('does not downgrade from -txyh.<N> to an older revision and upgrades on base bump', async () => {
+    h.getVersion.mockReturnValue('2.0.6-txyh.3')
+    vi.stubGlobal('__BUILD_TAG__', 'v2.0.6-txyh.3')
+    h.getAppConfig.mockResolvedValue({ githubProxy: 'direct' })
+    h.get.mockResolvedValueOnce({
+      status: 200,
+      data: 'version: 2.0.6-txyh\ntag: v2.0.6-txyh\nchangelog: older\n'
+    })
+    await expect(autoUpdater.checkUpdate()).resolves.toBeUndefined()
+
+    h.get.mockResolvedValueOnce({
+      status: 200,
+      data: 'version: 2.0.6-txyh.2\ntag: v2.0.6-txyh.2\nchangelog: older2\n'
+    })
+    await expect(autoUpdater.checkUpdate()).resolves.toBeUndefined()
+
+    h.get.mockResolvedValueOnce({
+      status: 200,
+      data: 'version: 2.0.7-txyh\ntag: v2.0.7-txyh\nchangelog: next-base\n'
+    })
+    await expect(autoUpdater.checkUpdate()).resolves.toEqual({
+      version: '2.0.7-txyh',
+      tag: 'v2.0.7-txyh',
+      changelog: 'next-base'
+    })
+  })
+
+  it('allows legacy win-x64 timestamped builds to upgrade to v<base>-txyh', async () => {
+    h.getVersion.mockReturnValue('2.0.6-txyh')
+    vi.stubGlobal('__BUILD_TAG__', 'win-x64-20261227-1327Z-9a7860a')
+    h.getAppConfig.mockResolvedValue({ githubProxy: 'direct' })
+    h.get.mockResolvedValue({
+      status: 200,
+      data: 'version: 2.0.6-txyh\ntag: v2.0.6-txyh\nchangelog: first-versioned-tag\n'
+    })
+
+    await expect(autoUpdater.checkUpdate()).resolves.toEqual({
+      version: '2.0.6-txyh',
+      tag: 'v2.0.6-txyh',
+      changelog: 'first-versioned-tag'
+    })
   })
 })
