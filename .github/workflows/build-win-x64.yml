@@ -45,7 +45,6 @@ jobs:
             CUSTOM_VERSION="${BASE_VER}-txyh.${NEXT_REV}"
           fi
           TAG="v${CUSTOM_VERSION}"
-          SHORT_SHA="${GITHUB_SHA::7}"
 
           CUSTOM_VERSION="${CUSTOM_VERSION}" node -e '
             const fs = require("fs")
@@ -56,7 +55,7 @@ jobs:
           '
 
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "name=Clash Party ${TAG} (Win x64, ${SHORT_SHA})" >> "$GITHUB_OUTPUT"
+          echo "name=Clash Party ${TAG} (Windows x64)" >> "$GITHUB_OUTPUT"
           echo "BUILD_TAG=${TAG}" >> "$GITHUB_ENV"
       - name: Prepare
         env:
