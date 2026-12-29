@@ -63,19 +63,40 @@ const ProxyItemBase: React.FC<Props> = (props) => {
 
   const fixed = useMemo(() => group.fixed && group.fixed === proxy.name, [group.fixed, proxy.name])
 
+  const handleCardClick = useCallback(
+    (e: React.MouseEvent<Element>): void => {
+      if ((e.target as HTMLElement).closest('button')) return
+      onSelect(group.name, proxy.name)
+    },
+    [group.name, proxy.name, onSelect]
+  )
+
+  const handleCardKeyDown = useCallback(
+    (e: React.KeyboardEvent<Element>): void => {
+      if (e.target !== e.currentTarget) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        onSelect(group.name, proxy.name)
+      }
+    },
+    [group.name, proxy.name, onSelect]
+  )
+
   return (
     <Card
       as="div"
-      onPress={() => onSelect(group.name, proxy.name)}
-      isPressable
+      role="button"
+      tabIndex={0}
+      onClick={handleCardClick}
+      onKeyDown={handleCardKeyDown}
       fullWidth
       shadow="sm"
-      className={`${
+      className={`cursor-pointer select-none transition-colors ${
         fixed
           ? 'bg-secondary/30 border-r-2 border-r-secondary border-l-2 border-l-secondary'
           : selected
             ? 'bg-primary/30 border-r-2 border-r-primary border-l-2 border-l-primary'
-            : 'bg-content2'
+            : 'bg-content2 hover:bg-content3/60'
       }`}
       radius="sm"
     >
@@ -184,8 +205,13 @@ const ProxyItem = React.memo(ProxyItemBase, (prevProps, nextProps) => {
     prevProps.proxy.history === nextProps.proxy.history &&
     prevProps.selected === nextProps.selected &&
     prevProps.proxyDisplayMode === nextProps.proxyDisplayMode &&
+    prevProps.group.name === nextProps.group.name &&
     prevProps.group.fixed === nextProps.group.fixed &&
-    prevProps.isGroupTesting === nextProps.isGroupTesting
+    prevProps.group.testUrl === nextProps.group.testUrl &&
+    prevProps.isGroupTesting === nextProps.isGroupTesting &&
+    prevProps.onSelect === nextProps.onSelect &&
+    prevProps.onProxyDelay === nextProps.onProxyDelay &&
+    prevProps.mutateProxies === nextProps.mutateProxies
   )
 })
 

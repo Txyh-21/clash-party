@@ -443,4 +443,59 @@ describe('Proxies group delay sync', () => {
       { time: '2026-12-19T10:00:02.000Z', delay: 62 }
     ])
   })
+
+  it('optimistically updates selected proxy immediately and revalidates after switching', async () => {
+    const hk = makeProxy('HK-01')
+    const jp = makeProxy('JP-01')
+    groupsState.groups = [makeGroup('PROXY', [hk, jp])]
+
+    let resolveSwitch!: () => void
+    ipc.mihomoChangeProxy.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSwitch = resolve
+        })
+    )
+
+    renderProxies()
+    const tree = renderProxies()
+    const virtuoso = elements(tree).find((el) => el.type === 'GroupedVirtuoso')
+    const itemContent = virtuoso?.props.itemContent as (
+      index: number,
+      groupIndex: number
+    ) => ReactNode
+    const proxyItems = elements(itemContent(0, 0)).filter((el) => el.type === 'ProxyItem')
+    expect(proxyItems).toHaveLength(2)
+
+    const onSelect = proxyItems[1].props.onSelect as (group: string, proxy: string) => Promise<void>
+    const switchPromise = onSelect('PROXY', 'JP-01')
+
+    // Optimistic update happens immediately before IPC resolves
+    expect(groupsState.groups[0].now).toBe('JP-01')
+    expect(ipc.mihomoChangeProxy).toHaveBeenCalledWith('PROXY', 'JP-01')
+
+    resolveSwitch()
+    await switchPromise
+    expect(groupsState.mutate).toHaveBeenLastCalledWith()
+  })
+
+  it('revalidates and reports error if mihomoChangeProxy fails', async () => {
+    const hk = makeProxy('HK-01')
+    const jp = makeProxy('JP-01')
+    groupsState.groups = [makeGroup('PROXY', [hk, jp])]
+    ipc.mihomoChangeProxy.mockRejectedValueOnce(new Error('switch failed'))
+
+    renderProxies()
+    const tree = renderProxies()
+    const virtuoso = elements(tree).find((el) => el.type === 'GroupedVirtuoso')
+    const itemContent = virtuoso?.props.itemContent as (
+      index: number,
+      groupIndex: number
+    ) => ReactNode
+    const proxyItems = elements(itemContent(0, 0)).filter((el) => el.type === 'ProxyItem')
+    const onSelect = proxyItems[1].props.onSelect as (group: string, proxy: string) => Promise<void>
+
+    await onSelect('PROXY', 'JP-01')
+    expect(groupsState.mutate).toHaveBeenLastCalledWith()
+  })
 })
