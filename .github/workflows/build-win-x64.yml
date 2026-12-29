@@ -102,10 +102,7 @@ jobs:
             import yaml from "yaml"
             const tag = process.env.BUILD_TAG
             const version = JSON.parse(readFileSync("package.json", "utf8")).version
-            const exe = `clash-party-windows-${version}-x64-setup.exe`
-            const sha256 = readFileSync(`dist/${exe}.sha256`, "utf8").trim().split(/\s+/)[0]
-            const notes = readFileSync(process.env.NOTES_FILE, "utf8").trim()
-            const changelog = `${notes}\n\nSHA-256: \`${sha256}\``
+            const changelog = readFileSync(process.env.NOTES_FILE, "utf8").trim()
             writeFileSync(
               "latest.yml",
               yaml.stringify({ version, tag, changelog })
