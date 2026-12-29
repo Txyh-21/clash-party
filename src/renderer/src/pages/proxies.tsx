@@ -444,11 +444,30 @@ const Proxies: React.FC = () => {
 
   const onChangeProxy = useCallback(
     async (group: string, proxy: string): Promise<void> => {
-      await mihomoChangeProxy(group, proxy)
-      if (autoCloseConnection) {
-        await mihomoCloseAllConnections(autoCloseConnectionOnlyGroup ? group : undefined)
+      void mutate(
+        (current) =>
+          current?.map((item) =>
+            item.name === group
+              ? { ...item, now: proxy, ...(item.fixed ? { fixed: proxy } : {}) }
+              : item
+          ),
+        { revalidate: false }
+      )
+      try {
+        await mihomoChangeProxy(group, proxy)
+      } catch (error) {
+        toast.error(String(error))
+        void mutate()
+        return
       }
-      mutate()
+      if (autoCloseConnection) {
+        try {
+          await mihomoCloseAllConnections(autoCloseConnectionOnlyGroup ? group : undefined)
+        } catch {
+          // 关闭旧连接失败不应阻断节点切换状态刷新
+        }
+      }
+      void mutate()
     },
     [autoCloseConnection, autoCloseConnectionOnlyGroup, mutate]
   )
@@ -849,7 +868,7 @@ const Proxies: React.FC = () => {
             if (!allProxies[groupIndex][innerIndex * cols + i]) return null
             return (
               <ProxyItem
-                key={allProxies[groupIndex][innerIndex * cols + i].name}
+                key={`${groups[groupIndex].name}-${allProxies[groupIndex][innerIndex * cols + i].name}`}
                 mutateProxies={mutate}
                 onProxyDelay={onProxyDelay}
                 onSelect={onChangeProxy}

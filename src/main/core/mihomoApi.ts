@@ -351,7 +351,7 @@ export const mihomoCloseAllConnections = async (group?: string): Promise<void> =
   const connections = await instance.get<never, IMihomoConnectionsInfo>('/connections')
   const targets = (connections.connections || []).filter(({ chains }) => chains.includes(group))
   for (let i = 0; i < targets.length; i += 20) {
-    await Promise.all(
+    await Promise.allSettled(
       targets
         .slice(i, i + 20)
         .map(({ id }) => instance.delete(`/connections/${encodeURIComponent(id)}`))
