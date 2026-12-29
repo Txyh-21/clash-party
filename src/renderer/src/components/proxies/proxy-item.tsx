@@ -64,15 +64,15 @@ const ProxyItemBase: React.FC<Props> = (props) => {
   const fixed = useMemo(() => group.fixed && group.fixed === proxy.name, [group.fixed, proxy.name])
 
   const handleCardClick = useCallback(
-    (e: React.MouseEvent<Element>): void => {
-      if ((e.target as HTMLElement).closest('button')) return
+    (e: React.MouseEvent<HTMLDivElement>): void => {
+      if ((e.target as Element | null)?.closest?.('button')) return
       onSelect(group.name, proxy.name)
     },
     [group.name, proxy.name, onSelect]
   )
 
   const handleCardKeyDown = useCallback(
-    (e: React.KeyboardEvent<Element>): void => {
+    (e: React.KeyboardEvent<HTMLDivElement>): void => {
       if (e.target !== e.currentTarget) return
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
@@ -83,117 +83,121 @@ const ProxyItemBase: React.FC<Props> = (props) => {
   )
 
   return (
-    <Card
-      as="div"
+    <div
       role="button"
       tabIndex={0}
       onClick={handleCardClick}
       onKeyDown={handleCardKeyDown}
-      fullWidth
-      shadow="sm"
-      className={`cursor-pointer select-none transition-colors ${
-        fixed
-          ? 'bg-secondary/30 border-r-2 border-r-secondary border-l-2 border-l-secondary'
-          : selected
-            ? 'bg-primary/30 border-r-2 border-r-primary border-l-2 border-l-primary'
-            : 'bg-content2 hover:bg-content3/60'
-      }`}
-      radius="sm"
+      className="w-full h-full cursor-pointer select-none rounded-small outline-none focus-visible:ring-2 focus-visible:ring-primary"
     >
-      <CardBody className="p-1">
-        {proxyDisplayMode === 'full' ? (
-          <div className="flex flex-col gap-1">
+      <Card
+        as="div"
+        fullWidth
+        shadow="sm"
+        className={`h-full transition-colors ${
+          fixed
+            ? 'bg-secondary/30 border-r-2 border-r-secondary border-l-2 border-l-secondary'
+            : selected
+              ? 'bg-primary/30 border-r-2 border-r-primary border-l-2 border-l-primary'
+              : 'bg-content2 hover:bg-content3/60'
+        }`}
+        radius="sm"
+      >
+        <CardBody className="p-1">
+          {proxyDisplayMode === 'full' ? (
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between items-center pl-1">
+                <div className="text-ellipsis overflow-hidden whitespace-nowrap">
+                  <div className="flag-emoji inline" title={proxy.name}>
+                    {proxy.name}
+                  </div>
+                </div>
+                {fixed && (
+                  <Button
+                    isIconOnly
+                    title={t('proxies.unpin')}
+                    color="danger"
+                    onPress={async () => {
+                      await mihomoUnfixedProxy(group.name)
+                      mutateProxies()
+                    }}
+                    variant="light"
+                    className="h-5 p-0 text-sm"
+                  >
+                    <FaMapPin className="text-md le" />
+                  </Button>
+                )}
+              </div>
+              <div className="flex justify-between items-center pl-1">
+                <div className="flex gap-1 items-center">
+                  <div className="text-foreground-400 text-xs bg-default-100 px-1 rounded-md">
+                    {proxy.type}
+                  </div>
+                  {['tfo', 'udp', 'xudp', 'mptcp', 'smux'].map(
+                    (protocol) =>
+                      proxy[protocol as keyof IMihomoProxy] && (
+                        <div
+                          key={protocol}
+                          className="text-foreground-400 text-xs bg-default-100 px-1 rounded-md"
+                        >
+                          {protocol}
+                        </div>
+                      )
+                  )}
+                </div>
+                <Button
+                  isIconOnly
+                  title={proxy.type}
+                  isLoading={isLoading}
+                  color={delayColor(delay)}
+                  onPress={onDelay}
+                  variant="light"
+                  className="h-full text-sm ml-auto -mt-0.5 px-2 relative w-min whitespace-nowrap"
+                >
+                  <div className="w-full h-full flex items-center justify-end">{delayText}</div>
+                </Button>
+              </div>
+            </div>
+          ) : (
             <div className="flex justify-between items-center pl-1">
               <div className="text-ellipsis overflow-hidden whitespace-nowrap">
                 <div className="flag-emoji inline" title={proxy.name}>
                   {proxy.name}
                 </div>
               </div>
-              {fixed && (
-                <Button
-                  isIconOnly
-                  title={t('proxies.unpin')}
-                  color="danger"
-                  onPress={async () => {
-                    await mihomoUnfixedProxy(group.name)
-                    mutateProxies()
-                  }}
-                  variant="light"
-                  className="h-5 p-0 text-sm"
-                >
-                  <FaMapPin className="text-md le" />
-                </Button>
-              )}
-            </div>
-            <div className="flex justify-between items-center pl-1">
-              <div className="flex gap-1 items-center">
-                <div className="text-foreground-400 text-xs bg-default-100 px-1 rounded-md">
-                  {proxy.type}
-                </div>
-                {['tfo', 'udp', 'xudp', 'mptcp', 'smux'].map(
-                  (protocol) =>
-                    proxy[protocol as keyof IMihomoProxy] && (
-                      <div
-                        key={protocol}
-                        className="text-foreground-400 text-xs bg-default-100 px-1 rounded-md"
-                      >
-                        {protocol}
-                      </div>
-                    )
+              <div className="flex justify-end">
+                {fixed && (
+                  <Button
+                    isIconOnly
+                    title={t('proxies.unpin')}
+                    color="danger"
+                    onPress={async () => {
+                      await mihomoUnfixedProxy(group.name)
+                      mutateProxies()
+                    }}
+                    variant="light"
+                    className="h-5 p-0 text-sm"
+                  >
+                    <FaMapPin className="text-md le" />
+                  </Button>
                 )}
-              </div>
-              <Button
-                isIconOnly
-                title={proxy.type}
-                isLoading={isLoading}
-                color={delayColor(delay)}
-                onPress={onDelay}
-                variant="light"
-                className="h-full text-sm ml-auto -mt-0.5 px-2 relative w-min whitespace-nowrap"
-              >
-                <div className="w-full h-full flex items-center justify-end">{delayText}</div>
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex justify-between items-center pl-1">
-            <div className="text-ellipsis overflow-hidden whitespace-nowrap">
-              <div className="flag-emoji inline" title={proxy.name}>
-                {proxy.name}
-              </div>
-            </div>
-            <div className="flex justify-end">
-              {fixed && (
                 <Button
                   isIconOnly
-                  title={t('proxies.unpin')}
-                  color="danger"
-                  onPress={async () => {
-                    await mihomoUnfixedProxy(group.name)
-                    mutateProxies()
-                  }}
+                  title={proxy.type}
+                  isLoading={isLoading}
+                  color={delayColor(delay)}
+                  onPress={onDelay}
                   variant="light"
-                  className="h-5 p-0 text-sm"
+                  className="h-full text-sm px-2 relative w-min whitespace-nowrap"
                 >
-                  <FaMapPin className="text-md le" />
+                  <div className="w-full h-full flex items-center justify-end">{delayText}</div>
                 </Button>
-              )}
-              <Button
-                isIconOnly
-                title={proxy.type}
-                isLoading={isLoading}
-                color={delayColor(delay)}
-                onPress={onDelay}
-                variant="light"
-                className="h-full text-sm px-2 relative w-min whitespace-nowrap"
-              >
-                <div className="w-full h-full flex items-center justify-end">{delayText}</div>
-              </Button>
+              </div>
             </div>
-          </div>
-        )}
-      </CardBody>
-    </Card>
+          )}
+        </CardBody>
+      </Card>
+    </div>
   )
 }
 
