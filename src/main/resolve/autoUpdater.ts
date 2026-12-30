@@ -374,17 +374,21 @@ async function installUpdate(version: string, tag?: string): Promise<void> {
     if (!existsSync(localPath)) {
       let expectedHash: string
       try {
-        expectedHash = await getGitHubAssetSha256(resolvedTag, file, proxy)
-      } catch (e) {
-        await appLogger.warn(
-          'Failed to get update SHA-256 from GitHub API, falling back to release checksum file',
-          e
-        )
         const sha256Res = await tryDownload(
           buildDownloadUrls(`${githubBase}${file}.sha256`, githubProxy),
           { proxy, responseType: 'text' }
         )
-        expectedHash = (sha256Res.data as string).trim().split(/\s+/)[0]
+        const candidate = (sha256Res.data as string).trim().split(/\s+/)[0]
+        if (!/^[a-f\d]{64}$/i.test(candidate)) {
+          throw new Error(`Invalid SHA-256 checksum content for "${file}"`)
+        }
+        expectedHash = candidate.toLowerCase()
+      } catch (e) {
+        await appLogger.warn(
+          'Failed to get update SHA-256 from release checksum file, falling back to GitHub API',
+          e
+        )
+        expectedHash = await getGitHubAssetSha256(resolvedTag, file, proxy)
       }
 
       let lastPercent = -1

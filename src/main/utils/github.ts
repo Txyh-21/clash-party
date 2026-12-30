@@ -396,7 +396,77 @@ function parseExpectedSha256(content: string, assetName: string): string | undef
   return undefined
 }
 
+function parseCustomMihomoReleaseFromChecksums(content: string): CustomMihomoRelease | undefined {
+  const lines = content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  for (const line of lines) {
+    const match = line.match(/^([a-f\d]{64})\s+\*?(.+)$/i)
+    if (!match) continue
+    const digest = match[1].toLowerCase()
+    const fileName = basename(match[2].replace(/\\/g, '/'))
+    const zipMatch = fileName.match(/^mihomo-windows-amd64-(.+)\.zip$/i)
+    if (!zipMatch) continue
+    const tag = zipMatch[1].trim()
+    if (!tag || tag === '.' || tag === '..' || !SAFE_RELEASE_TAG_RE.test(tag)) {
+      continue
+    }
+    const baseUrl = `https://github.com/${CUSTOM_MIHOMO_REPO}/releases/download/${encodeURIComponent(tag)}`
+    return {
+      tag,
+      name: tag,
+      assetName: fileName,
+      downloadUrl: `${baseUrl}/${fileName}`,
+      sha256Url: `${baseUrl}/SHA256SUMS.txt`,
+      sha256Digest: digest
+    }
+  }
+  return undefined
+}
+
+async function getLatestCustomMihomoReleaseFromChecksums(): Promise<CustomMihomoRelease> {
+  const { githubProxy = '' } = await getAppConfig()
+  const sumsUrl = `https://github.com/${CUSTOM_MIHOMO_REPO}/releases/latest/download/SHA256SUMS.txt`
+  const urls = buildDownloadUrls(sumsUrl, githubProxy, CUSTOM_GITHUB_PROXIES)
+  let lastError: unknown
+  for (const url of urls) {
+    try {
+      const response = await chromeRequest.get<string>(url, {
+        responseType: 'text',
+        timeout: 10000
+      })
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`HTTP ${response.status} ${response.statusText}`)
+      }
+      if (typeof response.data !== 'string') {
+        throw new Error('Invalid SHA256SUMS.txt response body')
+      }
+      const parsed = parseCustomMihomoReleaseFromChecksums(response.data)
+      if (!parsed) {
+        throw new Error('No versioned Windows amd64 archive found in SHA256SUMS.txt')
+      }
+      return parsed
+    } catch (error) {
+      lastError = error
+      log.warn(`Failed to read latest custom mihomo release from ${url}`, error)
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Failed to fetch SHA256SUMS.txt for ${CUSTOM_MIHOMO_REPO}`)
+}
+
 export async function getLatestCustomMihomoRelease(): Promise<CustomMihomoRelease> {
+  try {
+    return await getLatestCustomMihomoReleaseFromChecksums()
+  } catch (error) {
+    log.warn(
+      `Failed to resolve latest ${CUSTOM_MIHOMO_REPO} release from SHA256SUMS.txt, falling back to GitHub API`,
+      error
+    )
+  }
+
   const response = await chromeRequest.get<GitHubReleaseItem>(
     `${GITHUB_API_CONFIG.BASE_URL}/repos/${CUSTOM_MIHOMO_REPO}/releases/latest`,
     {

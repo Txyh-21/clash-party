@@ -1,4 +1,4 @@
-### 本次更新内容（v2.0.6-3-txyh）
+### 本次更新内容（v2.0.6-4-txyh）
 
-- **紧急修复节点点击无法切换的问题**：将节点卡片的点击与键盘选择事件绑定至原生外层容器，修复 HeroUI `Card` 在关闭 `isPressable` 后丢弃 `onClick` 事件导致点击不生效的回归问题。
-- **优化更新日志展示**：移除应用内更新弹窗末尾多余的 `SHA-256` 文本行（仍保留 `.sha256` 附件用于自动更新完整性校验）。
+- **自定义内核更新默认绕开 `api.github.com`（零 Token 不限流）**：`getLatestCustomMihomoRelease` 优先通过 `github.com/Txyh-21/mihomo/releases/latest/download/SHA256SUMS.txt`（支持下载镜像代理）解析最新版本号、下载链接与 SHA-256 校验值，无需消耗 GitHub API 60 次/小时匿名配额；失败时自动回退至 `api.github.com`。
+- **本体更新校验优先使用 `.sha256` 文件**：`autoUpdater` 优先下载 Release 附件 `.sha256` 并校验格式，仅在校验文件缺失或无效时回退至 `api.github.com`。

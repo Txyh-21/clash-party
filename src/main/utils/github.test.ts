@@ -172,38 +172,75 @@ describe('custom Txyh-21/mihomo updater', () => {
     }
   })
 
-  it('prefers the versioned zip archive and SHA256SUMS.txt from /releases/latest', async () => {
-    mocks.get.mockResolvedValue({
+  it('resolves latest release directly from SHA256SUMS.txt without calling GitHub API', async () => {
+    const zipHash = 'b'.repeat(64)
+    const exeHash = 'a'.repeat(64)
+    mocks.get.mockResolvedValueOnce({
       status: 200,
-      data: {
-        tag_name: 'v1.19.36-r1',
-        name: 'Mihomo v1.19.36-r1 (Windows amd64)',
-        draft: false,
-        prerelease: false,
-        assets: [
-          {
-            name: 'mihomo-windows-amd64.exe',
-            browser_download_url:
-              'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe'
-          },
-          {
-            name: 'mihomo-windows-amd64-v1.19.36-r1.zip',
-            browser_download_url:
-              'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64-v1.19.36-r1.zip'
-          },
-          {
-            name: 'SHA256SUMS.txt',
-            browser_download_url:
-              'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/SHA256SUMS.txt'
-          }
-        ]
-      }
+      statusText: 'OK',
+      data: `${exeHash}  mihomo-windows-amd64.exe\n${zipHash}  mihomo-windows-amd64-v1.19.36-6-txyh.zip\n`
     })
 
     const { getLatestCustomMihomoRelease } = await import('./github')
     const release = await getLatestCustomMihomoRelease()
 
+    expect(mocks.get).toHaveBeenCalledTimes(1)
     expect(mocks.get).toHaveBeenCalledWith(
+      'https://github.com/Txyh-21/mihomo/releases/latest/download/SHA256SUMS.txt',
+      expect.anything()
+    )
+    expect(release).toEqual({
+      tag: 'v1.19.36-6-txyh',
+      name: 'v1.19.36-6-txyh',
+      assetName: 'mihomo-windows-amd64-v1.19.36-6-txyh.zip',
+      downloadUrl:
+        'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-6-txyh/mihomo-windows-amd64-v1.19.36-6-txyh.zip',
+      sha256Url:
+        'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-6-txyh/SHA256SUMS.txt',
+      sha256Digest: zipHash
+    })
+  })
+
+  it('falls back to /releases/latest API and prefers the versioned zip archive when SHA256SUMS.txt fails', async () => {
+    mocks.get
+      .mockResolvedValueOnce({ status: 404, statusText: 'Not Found', data: '' })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          tag_name: 'v1.19.36-r1',
+          name: 'Mihomo v1.19.36-r1 (Windows amd64)',
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64.exe',
+              browser_download_url:
+                'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64.exe'
+            },
+            {
+              name: 'mihomo-windows-amd64-v1.19.36-r1.zip',
+              browser_download_url:
+                'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/mihomo-windows-amd64-v1.19.36-r1.zip'
+            },
+            {
+              name: 'SHA256SUMS.txt',
+              browser_download_url:
+                'https://github.com/Txyh-21/mihomo/releases/download/v1.19.36-r1/SHA256SUMS.txt'
+            }
+          ]
+        }
+      })
+
+    const { getLatestCustomMihomoRelease } = await import('./github')
+    const release = await getLatestCustomMihomoRelease()
+
+    expect(mocks.get).toHaveBeenNthCalledWith(
+      1,
+      'https://github.com/Txyh-21/mihomo/releases/latest/download/SHA256SUMS.txt',
+      expect.anything()
+    )
+    expect(mocks.get).toHaveBeenNthCalledWith(
+      2,
       'https://api.github.com/repos/Txyh-21/mihomo/releases/latest',
       expect.anything()
     )
@@ -233,6 +270,7 @@ describe('custom Txyh-21/mihomo updater', () => {
     const sums = `${'a'.repeat(64)}  mihomo-windows-amd64.exe\n${zipHash}  mihomo-windows-amd64-v1.19.36-r1.zip\n`
 
     mocks.get
+      .mockResolvedValueOnce({ status: 404, statusText: 'Not Found', data: '' })
       .mockResolvedValueOnce({
         status: 200,
         data: {
@@ -275,17 +313,8 @@ describe('custom Txyh-21/mihomo updater', () => {
 
     mocks.get.mockResolvedValue({
       status: 200,
-      data: {
-        tag_name: 'v1.19.36-r1',
-        draft: false,
-        prerelease: false,
-        assets: [
-          {
-            name: 'mihomo-windows-amd64-v1.19.36-r1.zip',
-            browser_download_url: 'https://example.com/mihomo-windows-amd64-v1.19.36-r1.zip'
-          }
-        ]
-      }
+      statusText: 'OK',
+      data: `${'a'.repeat(64)}  mihomo-windows-amd64-v1.19.36-r1.zip\n`
     })
 
     const { installLatestCustomMihomoCore } = await import('./github')
@@ -314,18 +343,8 @@ describe('custom Txyh-21/mihomo updater', () => {
     mocks.get
       .mockResolvedValueOnce({
         status: 200,
-        data: {
-          tag_name: 'v1.19.36-r1',
-          draft: false,
-          prerelease: false,
-          assets: [
-            {
-              name: 'mihomo-windows-amd64-v1.19.36-r1.zip',
-              browser_download_url: 'https://example.com/mihomo-windows-amd64-v1.19.36-r1.zip',
-              digest: `sha256:${zipHash}`
-            }
-          ]
-        }
+        statusText: 'OK',
+        data: `${zipHash}  mihomo-windows-amd64-v1.19.36-r1.zip\n`
       })
       .mockResolvedValueOnce({ status: 200, data: zipBuffer })
 
@@ -338,31 +357,35 @@ describe('custom Txyh-21/mihomo updater', () => {
   it('rejects prerelease, draft, or releases missing mihomo-windows-amd64.exe', async () => {
     const { getLatestCustomMihomoRelease } = await import('./github')
 
-    mocks.get.mockResolvedValueOnce({
-      status: 200,
-      data: {
-        tag_name: 'v1.19.36-rc1',
-        draft: false,
-        prerelease: true,
-        assets: [
-          {
-            name: 'mihomo-windows-amd64.exe',
-            browser_download_url: 'https://example.com/rc.exe'
-          }
-        ]
-      }
-    })
+    mocks.get
+      .mockResolvedValueOnce({ status: 404, statusText: 'Not Found', data: '' })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          tag_name: 'v1.19.36-rc1',
+          draft: false,
+          prerelease: true,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64.exe',
+              browser_download_url: 'https://example.com/rc.exe'
+            }
+          ]
+        }
+      })
     await expect(getLatestCustomMihomoRelease()).rejects.toThrow('Invalid latest release')
 
-    mocks.get.mockResolvedValueOnce({
-      status: 200,
-      data: {
-        tag_name: 'v1.19.36-r1',
-        draft: false,
-        prerelease: false,
-        assets: [{ name: 'mihomo-linux-amd64.gz', browser_download_url: 'https://example.com/a' }]
-      }
-    })
+    mocks.get
+      .mockResolvedValueOnce({ status: 404, statusText: 'Not Found', data: '' })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          tag_name: 'v1.19.36-r1',
+          draft: false,
+          prerelease: false,
+          assets: [{ name: 'mihomo-linux-amd64.gz', browser_download_url: 'https://example.com/a' }]
+        }
+      })
     await expect(getLatestCustomMihomoRelease()).rejects.toThrow('missing mihomo-windows-amd64.exe')
   })
 
@@ -377,6 +400,7 @@ describe('custom Txyh-21/mihomo updater', () => {
     const payload = Buffer.from('new custom mihomo exe')
     const hash = createHash('sha256').update(payload).digest('hex')
     mocks.get
+      .mockResolvedValueOnce({ status: 404, statusText: 'Not Found', data: '' })
       .mockResolvedValueOnce({
         status: 200,
         data: {
@@ -419,6 +443,7 @@ describe('custom Txyh-21/mihomo updater', () => {
     writeFileSync(join(coreDir, 'mihomo-specific.exe'), 'existing good core')
 
     mocks.get
+      .mockResolvedValueOnce({ status: 404, statusText: 'Not Found', data: '' })
       .mockResolvedValueOnce({
         status: 200,
         data: {
@@ -447,24 +472,26 @@ describe('custom Txyh-21/mihomo updater', () => {
     mocks.platform = 'win32'
     Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
 
-    mocks.get.mockResolvedValueOnce({
-      status: 200,
-      data: {
-        tag_name: '../evil',
-        draft: false,
-        prerelease: false,
-        assets: [
-          {
-            name: 'mihomo-windows-amd64.exe',
-            browser_download_url: 'https://example.com/evil.exe'
-          }
-        ]
-      }
-    })
+    mocks.get
+      .mockResolvedValueOnce({ status: 404, statusText: 'Not Found', data: '' })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          tag_name: '../evil',
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              name: 'mihomo-windows-amd64.exe',
+              browser_download_url: 'https://example.com/evil.exe'
+            }
+          ]
+        }
+      })
 
     const { installLatestCustomMihomoCore } = await import('./github')
     await expect(installLatestCustomMihomoCore()).rejects.toThrow('Invalid release tag')
-    expect(mocks.get).toHaveBeenCalledTimes(1)
+    expect(mocks.get).toHaveBeenCalledTimes(2)
     expect(mocks.stopCore).not.toHaveBeenCalled()
   })
 })
