@@ -144,6 +144,43 @@ describe('downloadAndInstallUpdate on Windows', () => {
     h.get
       .mockResolvedValueOnce({
         status: 200,
+        data: `${digest}  ${file}\n`
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: payload
+      })
+
+    await autoUpdater.downloadAndInstallUpdate('2.0.0-txyh', tag)
+
+    expect(h.get).toHaveBeenNthCalledWith(
+      1,
+      `https://github.com/Txyh-21/clash-party/releases/download/${tag}/${file}.sha256`,
+      expect.anything()
+    )
+    expect(h.get).toHaveBeenNthCalledWith(
+      2,
+      `https://github.com/Txyh-21/clash-party/releases/download/${tag}/${file}`,
+      expect.anything()
+    )
+  })
+
+  it('falls back to GitHub API digest when release .sha256 file is invalid or missing', async () => {
+    const crypto = await import('crypto')
+    const payload = Buffer.from('installer-payload-fallback')
+    const digest = crypto.createHash('sha256').update(payload).digest('hex')
+    const tag = 'v2.0.0-2-txyh'
+    const file = `clash-party-windows-2.0.0-txyh-${process.arch}-setup.exe`
+
+    h.existsSync.mockReturnValue(false)
+    h.getAppConfig.mockResolvedValue({ githubProxy: 'direct' })
+    h.get
+      .mockResolvedValueOnce({
+        status: 200,
+        data: '<html>not a checksum</html>'
+      })
+      .mockResolvedValueOnce({
+        status: 200,
         data: { assets: [{ name: file, digest: `sha256:${digest}` }] }
       })
       .mockResolvedValueOnce({
@@ -155,11 +192,16 @@ describe('downloadAndInstallUpdate on Windows', () => {
 
     expect(h.get).toHaveBeenNthCalledWith(
       1,
-      `https://api.github.com/repos/Txyh-21/clash-party/releases/tags/${tag}`,
+      `https://github.com/Txyh-21/clash-party/releases/download/${tag}/${file}.sha256`,
       expect.anything()
     )
     expect(h.get).toHaveBeenNthCalledWith(
       2,
+      `https://api.github.com/repos/Txyh-21/clash-party/releases/tags/${tag}`,
+      expect.anything()
+    )
+    expect(h.get).toHaveBeenNthCalledWith(
+      3,
       `https://github.com/Txyh-21/clash-party/releases/download/${tag}/${file}`,
       expect.anything()
     )
