@@ -147,6 +147,33 @@ export function clearVersionCache(owner: string, repo: string): void {
   log.debug(`Cache ${hasCache ? 'cleared' : 'not found'} for ${owner}/${repo}`)
 }
 
+async function fetchFromMirrors<T, R = T>(
+  url: string,
+  options: Omit<chromeRequest.RequestOptions, 'method' | 'body'>,
+  proxies: string[] = GITHUB_PROXIES,
+  parse?: (data: T) => R
+): Promise<R> {
+  const { githubProxy = '' } = await getAppConfig()
+  const urls = buildDownloadUrls(url, githubProxy, proxies)
+  let lastError: unknown
+  for (const candidate of urls) {
+    try {
+      log.debug(`Fetching asset from ${candidate}`)
+      const response = await chromeRequest.get<T>(candidate, options)
+      // chromeRequest 对任何状态码都 resolve，所以这里必须自己判断。否则镜像返回的
+      // 404/502 错误页会被当成下载成功，而且直接 return、不再尝试后续镜像。
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`HTTP ${response.status} ${response.statusText}`)
+      }
+      return parse ? parse(response.data) : (response.data as unknown as R)
+    } catch (error) {
+      log.warn(`Fetch failed from ${candidate}, trying next`, error)
+      lastError = error
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(`Failed to fetch ${url}`)
+}
+
 /**
  * 下载 GitHub Release 资产
  * @param url 下载 URL
@@ -157,33 +184,20 @@ export async function downloadGitHubAsset(
   outputPath: string,
   proxies: string[] = GITHUB_PROXIES
 ): Promise<void> {
-  const { githubProxy = '' } = await getAppConfig()
-  const urls = buildDownloadUrls(url, githubProxy, proxies)
-  let lastError: unknown
-  for (const candidate of urls) {
-    try {
-      log.debug(`Downloading asset from ${candidate}`)
-      const response = await chromeRequest.get(candidate, {
-        responseType: 'arraybuffer',
-        timeout: 30000
-      })
-      // chromeRequest 对任何状态码都 resolve，所以这里必须自己判断。否则镜像返回的
-      // 404/502 错误页会被当成下载成功写进内核文件，而且直接 return、不再尝试后续镜像。
-      if (response.status < 200 || response.status >= 300) {
-        throw new Error(`HTTP ${response.status} ${response.statusText}`)
-      }
-      await writeFile(outputPath, Buffer.from(response.data as Buffer))
-      log.debug(`Successfully downloaded asset to ${outputPath}`)
-      return
-    } catch (error) {
-      log.warn(`Download failed from ${candidate}, trying next`, error)
-      lastError = error
-    }
+  try {
+    const data = await fetchFromMirrors<Buffer>(
+      url,
+      { responseType: 'arraybuffer', timeout: 30000 },
+      proxies
+    )
+    await writeFile(outputPath, Buffer.from(data))
+    log.debug(`Successfully downloaded asset to ${outputPath}`)
+  } catch (error) {
+    log.error(`Failed to download asset from all sources`, error)
+    throw error instanceof Error
+      ? new Error(`Download error: ${error.message}`)
+      : new Error('Failed to download core file')
   }
-  log.error(`Failed to download asset from all sources`, lastError)
-  throw lastError instanceof Error
-    ? new Error(`Download error: ${lastError.message}`)
-    : new Error('Failed to download core file')
 }
 
 /**
@@ -378,17 +392,29 @@ export interface CustomMihomoRelease {
   sha256Digest?: string
 }
 
+function parseSha256Entries(content: string): Array<{ digest: string; fileName: string }> {
+  const entries: Array<{ digest: string; fileName: string }> = []
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const match = line.match(/^([a-f\d]{64})\s+\*?(.+)$/i)
+    if (!match) continue
+    entries.push({
+      digest: match[1].toLowerCase(),
+      fileName: basename(match[2].replace(/\\/g, '/'))
+    })
+  }
+  return entries
+}
+
 function parseExpectedSha256(content: string, assetName: string): string | undefined {
+  for (const entry of parseSha256Entries(content)) {
+    if (entry.fileName === assetName) return entry.digest
+  }
   const lines = content
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-  for (const line of lines) {
-    const match = line.match(/^([a-f\d]{64})\s+\*?(.+)$/i)
-    if (match && basename(match[2].replace(/\\/g, '/')) === assetName) {
-      return match[1].toLowerCase()
-    }
-  }
   if (lines.length === 1) {
     const token = lines[0].split(/\s+/)[0]
     if (/^[a-f\d]{64}$/i.test(token)) return token.toLowerCase()
@@ -397,15 +423,7 @@ function parseExpectedSha256(content: string, assetName: string): string | undef
 }
 
 function parseCustomMihomoReleaseFromChecksums(content: string): CustomMihomoRelease | undefined {
-  const lines = content
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-  for (const line of lines) {
-    const match = line.match(/^([a-f\d]{64})\s+\*?(.+)$/i)
-    if (!match) continue
-    const digest = match[1].toLowerCase()
-    const fileName = basename(match[2].replace(/\\/g, '/'))
+  for (const { digest, fileName } of parseSha256Entries(content)) {
     const zipMatch = fileName.match(/^mihomo-windows-amd64-(.+)\.zip$/i)
     if (!zipMatch) continue
     const tag = zipMatch[1].trim()
@@ -426,35 +444,21 @@ function parseCustomMihomoReleaseFromChecksums(content: string): CustomMihomoRel
 }
 
 async function getLatestCustomMihomoReleaseFromChecksums(): Promise<CustomMihomoRelease> {
-  const { githubProxy = '' } = await getAppConfig()
-  const sumsUrl = `https://github.com/${CUSTOM_MIHOMO_REPO}/releases/latest/download/SHA256SUMS.txt`
-  const urls = buildDownloadUrls(sumsUrl, githubProxy, CUSTOM_GITHUB_PROXIES)
-  let lastError: unknown
-  for (const url of urls) {
-    try {
-      const response = await chromeRequest.get<string>(url, {
-        responseType: 'text',
-        timeout: 10000
-      })
-      if (response.status < 200 || response.status >= 300) {
-        throw new Error(`HTTP ${response.status} ${response.statusText}`)
-      }
-      if (typeof response.data !== 'string') {
+  return await fetchFromMirrors<string, CustomMihomoRelease>(
+    `https://github.com/${CUSTOM_MIHOMO_REPO}/releases/latest/download/SHA256SUMS.txt`,
+    { responseType: 'text', timeout: 10000 },
+    CUSTOM_GITHUB_PROXIES,
+    (data) => {
+      if (typeof data !== 'string') {
         throw new Error('Invalid SHA256SUMS.txt response body')
       }
-      const parsed = parseCustomMihomoReleaseFromChecksums(response.data)
+      const parsed = parseCustomMihomoReleaseFromChecksums(data)
       if (!parsed) {
         throw new Error('No versioned Windows amd64 archive found in SHA256SUMS.txt')
       }
       return parsed
-    } catch (error) {
-      lastError = error
-      log.warn(`Failed to read latest custom mihomo release from ${url}`, error)
     }
-  }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(`Failed to fetch SHA256SUMS.txt for ${CUSTOM_MIHOMO_REPO}`)
+  )
 }
 
 export async function getLatestCustomMihomoRelease(): Promise<CustomMihomoRelease> {
