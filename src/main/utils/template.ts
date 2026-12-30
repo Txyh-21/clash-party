@@ -105,7 +105,7 @@ export const defaultControledMihomoConfig: Partial<IMihomoConfig> = {
   'redir-port': DEFAULT_MIHOMO_PORTS.redir,
   'tproxy-port': DEFAULT_MIHOMO_PORTS.tproxy,
   'allow-lan': false,
-  'unified-delay': true,
+  'unified-delay': false,
   'tcp-concurrent': false,
   'log-level': 'info',
   'find-process-mode': 'strict',

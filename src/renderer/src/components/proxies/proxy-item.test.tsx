@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import ProxyItem from './proxy-item'
+import ProxyItem, { getDelayDisplayStyle } from './proxy-item'
 
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react')>()),
@@ -110,5 +110,19 @@ describe('ProxyItem click handling', () => {
 
     onKeyDown({ key: ' ', target: {}, currentTarget: wrapper, preventDefault })
     expect(onSelect).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('getDelayDisplayStyle', () => {
+  it('maps connectivity-first delay thresholds to expected colors and classes', () => {
+    expect(getDelayDisplayStyle(-1)).toEqual({ color: 'primary', className: '' })
+    expect(getDelayDisplayStyle(0)).toEqual({ color: 'danger', className: '' })
+    expect(getDelayDisplayStyle(999)).toEqual({ color: 'success', className: '' })
+    expect(getDelayDisplayStyle(1000)).toEqual({ color: 'warning', className: '' })
+    expect(getDelayDisplayStyle(2500)).toEqual({ color: 'warning', className: '' })
+    expect(getDelayDisplayStyle(2501)).toEqual({
+      color: 'warning',
+      className: 'text-orange-500 dark:text-orange-400'
+    })
   })
 })

@@ -16,11 +16,15 @@ interface Props {
   isGroupTesting?: boolean
 }
 
-function delayColor(delay: number): 'primary' | 'success' | 'warning' | 'danger' {
-  if (delay === -1) return 'primary'
-  if (delay === 0) return 'danger'
-  if (delay < 500) return 'success'
-  return 'warning'
+export function getDelayDisplayStyle(delay: number): {
+  color: 'primary' | 'success' | 'warning' | 'danger'
+  className: string
+} {
+  if (delay === -1) return { color: 'primary', className: '' }
+  if (delay === 0) return { color: 'danger', className: '' }
+  if (delay < 1000) return { color: 'success', className: '' }
+  if (delay <= 2500) return { color: 'warning', className: '' }
+  return { color: 'warning', className: 'text-orange-500 dark:text-orange-400' }
 }
 
 const ProxyItemBase: React.FC<Props> = (props) => {
@@ -98,15 +102,17 @@ const ProxyItemBase: React.FC<Props> = (props) => {
     </Button>
   ) : null
 
+  const delayStyle = getDelayDisplayStyle(delay)
+
   const renderDelayButton = (extraClassName = ''): React.ReactNode => (
     <Button
       isIconOnly
       title={proxy.type}
       isLoading={isLoading}
-      color={delayColor(delay)}
+      color={delayStyle.color}
       onPress={onDelay}
       variant="light"
-      className={`h-full text-sm px-2 relative w-min whitespace-nowrap ${extraClassName}`.trim()}
+      className={`h-full text-sm px-2 relative w-min whitespace-nowrap ${delayStyle.className} ${extraClassName}`.trim()}
     >
       <div className="w-full h-full flex items-center justify-end">{delayText}</div>
     </Button>

@@ -11,6 +11,7 @@ import { recordTrafficUsage } from '../traffic/recorder'
 import { createLogger } from '../utils/logger'
 import { createCoreLogWritableStream } from '../utils/logFile'
 import { coreLogPath, mihomoWorkConfigPath } from '../utils/dirs'
+import { DEFAULT_DELAY_TEST_TIMEOUT } from '../../shared/appConfig'
 import {
   emitCoreApiLog,
   isProcessCoreLogAttached,
@@ -520,7 +521,7 @@ export const mihomoProxyDelay = async (
   return await instance.get(path, {
     params: {
       url: delayTestUrl || url || 'https://www.gstatic.com/generate_204',
-      timeout: delayTestTimeout || 5000
+      timeout: delayTestTimeout || DEFAULT_DELAY_TEST_TIMEOUT
     }
   })
 }
@@ -532,7 +533,7 @@ export const mihomoGroupDelay = async (group: string, url?: string): Promise<IMi
   return await instance.get(`/group/${encodeURIComponent(group)}/delay`, {
     params: {
       url: delayTestUrl || url || 'https://www.gstatic.com/generate_204',
-      timeout: delayTestTimeout || 5000,
+      timeout: delayTestTimeout || DEFAULT_DELAY_TEST_TIMEOUT,
       'keep-fixed': true
     }
   })

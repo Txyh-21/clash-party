@@ -498,4 +498,91 @@ describe('Proxies group delay sync', () => {
     await onSelect('PROXY', 'JP-01')
     expect(groupsState.mutate).toHaveBeenLastCalledWith()
   })
+
+  it('rechecks round-1 failures before recording 0 and persists recovered delay only', async () => {
+    const okNode = makeProxy('HK-01')
+    const recoveredByReject = makeProxy('JP-01')
+    const recoveredByZero = makeProxy('SG-01')
+    groupsState.groups = [makeGroup('PROXY', [okNode, recoveredByReject, recoveredByZero])]
+
+    const calls = new Map<string, number>()
+    ipc.mihomoProxyDelay.mockImplementation((name: string) => {
+      const count = (calls.get(name) ?? 0) + 1
+      calls.set(name, count)
+      if (name === 'HK-01') return Promise.resolve({ delay: 80 })
+      if (name === 'JP-01') {
+        return count === 1 ? Promise.reject(new Error('timeout')) : Promise.resolve({ delay: 420 })
+      }
+      return count === 1 ? Promise.resolve({ delay: 0 }) : Promise.resolve({ delay: 650 })
+    })
+
+    const tree = renderProxies()
+    getGroupDelayHandler(tree, 0)()
+    await vi.runAllTimersAsync()
+
+    expect(calls.get('HK-01')).toBe(1)
+    expect(calls.get('JP-01')).toBe(2)
+    expect(calls.get('SG-01')).toBe(2)
+    expect(groupsState.groups[0].all[0].history.map((h) => h.delay)).toEqual([80])
+    expect(groupsState.groups[0].all[1].history.map((h) => h.delay)).toEqual([420])
+    expect(groupsState.groups[0].all[2].history.map((h) => h.delay)).toEqual([650])
+  })
+
+  it('records 0 only after round-2 failure and caps round-2 concurrency at min(2, concurrency)', async () => {
+    const nodes = [makeProxy('N1'), makeProxy('N2'), makeProxy('N3'), makeProxy('N4')]
+    groupsState.groups = [makeGroup('PROXY', nodes)]
+
+    const attempts = new Map<string, number>()
+    const round2Resolvers: Array<() => void> = []
+    let round2Running = 0
+    let round2Peak = 0
+
+    ipc.mihomoProxyDelay.mockImplementation((name: string) => {
+      const count = (attempts.get(name) ?? 0) + 1
+      attempts.set(name, count)
+      if (count === 1) return Promise.reject(new Error('round1 fail'))
+      round2Running++
+      round2Peak = Math.max(round2Peak, round2Running)
+      return new Promise<IMihomoDelay>((_, reject) => {
+        round2Resolvers.push(() => {
+          round2Running--
+          reject(new Error('round2 fail'))
+        })
+      })
+    })
+
+    const drainMicrotasks = async (): Promise<void> => {
+      for (let i = 0; i < 6; i++) {
+        await flushMicrotasks()
+      }
+    }
+
+    const tree = renderProxies()
+    getGroupDelayHandler(tree, 0)()
+    await drainMicrotasks()
+
+    // While round 2 is still in flight, none of the nodes should be marked 0 yet.
+    expect(nodes.every((n) => n.history.length === 0)).toBe(true)
+    expect(round2Peak).toBe(2)
+    expect(round2Resolvers).toHaveLength(2)
+
+    round2Resolvers.shift()?.()
+    await drainMicrotasks()
+    round2Resolvers.shift()?.()
+    await drainMicrotasks()
+    expect(round2Peak).toBe(2)
+    expect(round2Resolvers).toHaveLength(2)
+
+    round2Resolvers.shift()?.()
+    round2Resolvers.shift()?.()
+    await vi.runAllTimersAsync()
+
+    expect(round2Peak).toBe(2)
+    expect(groupsState.groups[0].all.map((p) => p.history.map((h) => h.delay))).toEqual([
+      [0],
+      [0],
+      [0],
+      [0]
+    ])
+  })
 })
