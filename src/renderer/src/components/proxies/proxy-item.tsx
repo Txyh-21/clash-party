@@ -82,6 +82,36 @@ const ProxyItemBase: React.FC<Props> = (props) => {
     [group.name, proxy.name, onSelect]
   )
 
+  const unpinButton = fixed ? (
+    <Button
+      isIconOnly
+      title={t('proxies.unpin')}
+      color="danger"
+      onPress={async () => {
+        await mihomoUnfixedProxy(group.name)
+        mutateProxies()
+      }}
+      variant="light"
+      className="h-5 p-0 text-sm"
+    >
+      <FaMapPin className="text-md le" />
+    </Button>
+  ) : null
+
+  const renderDelayButton = (extraClassName = ''): React.ReactNode => (
+    <Button
+      isIconOnly
+      title={proxy.type}
+      isLoading={isLoading}
+      color={delayColor(delay)}
+      onPress={onDelay}
+      variant="light"
+      className={`h-full text-sm px-2 relative w-min whitespace-nowrap ${extraClassName}`.trim()}
+    >
+      <div className="w-full h-full flex items-center justify-end">{delayText}</div>
+    </Button>
+  )
+
   return (
     <div
       role="button"
@@ -112,21 +142,7 @@ const ProxyItemBase: React.FC<Props> = (props) => {
                     {proxy.name}
                   </div>
                 </div>
-                {fixed && (
-                  <Button
-                    isIconOnly
-                    title={t('proxies.unpin')}
-                    color="danger"
-                    onPress={async () => {
-                      await mihomoUnfixedProxy(group.name)
-                      mutateProxies()
-                    }}
-                    variant="light"
-                    className="h-5 p-0 text-sm"
-                  >
-                    <FaMapPin className="text-md le" />
-                  </Button>
-                )}
+                {unpinButton}
               </div>
               <div className="flex justify-between items-center pl-1">
                 <div className="flex gap-1 items-center">
@@ -145,17 +161,7 @@ const ProxyItemBase: React.FC<Props> = (props) => {
                       )
                   )}
                 </div>
-                <Button
-                  isIconOnly
-                  title={proxy.type}
-                  isLoading={isLoading}
-                  color={delayColor(delay)}
-                  onPress={onDelay}
-                  variant="light"
-                  className="h-full text-sm ml-auto -mt-0.5 px-2 relative w-min whitespace-nowrap"
-                >
-                  <div className="w-full h-full flex items-center justify-end">{delayText}</div>
-                </Button>
+                {renderDelayButton('ml-auto -mt-0.5')}
               </div>
             </div>
           ) : (
@@ -166,32 +172,8 @@ const ProxyItemBase: React.FC<Props> = (props) => {
                 </div>
               </div>
               <div className="flex justify-end">
-                {fixed && (
-                  <Button
-                    isIconOnly
-                    title={t('proxies.unpin')}
-                    color="danger"
-                    onPress={async () => {
-                      await mihomoUnfixedProxy(group.name)
-                      mutateProxies()
-                    }}
-                    variant="light"
-                    className="h-5 p-0 text-sm"
-                  >
-                    <FaMapPin className="text-md le" />
-                  </Button>
-                )}
-                <Button
-                  isIconOnly
-                  title={proxy.type}
-                  isLoading={isLoading}
-                  color={delayColor(delay)}
-                  onPress={onDelay}
-                  variant="light"
-                  className="h-full text-sm px-2 relative w-min whitespace-nowrap"
-                >
-                  <div className="w-full h-full flex items-center justify-end">{delayText}</div>
-                </Button>
+                {unpinButton}
+                {renderDelayButton()}
               </div>
             </div>
           )}

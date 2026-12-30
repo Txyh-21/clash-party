@@ -41,11 +41,11 @@ interface GitHubRelease {
   assets?: GitHubReleaseAsset[]
 }
 
-function buildDownloadUrls(githubUrl: string, proxyPref = ''): string[] {
+function buildDownloadUrls(githubUrl: string, proxyPref = '', directFirst = false): string[] {
   if (proxyPref === 'direct') return [githubUrl]
   if (proxyPref && proxyPref !== 'auto') return [`${proxyPref}/${githubUrl}`]
-  // auto: try each proxy then fall back to direct
-  return [...GITHUB_PROXIES.map((p) => `${p}/${githubUrl}`), githubUrl]
+  const proxied = GITHUB_PROXIES.map((p) => `${p}/${githubUrl}`)
+  return directFirst ? [githubUrl, ...proxied] : [...proxied, githubUrl]
 }
 
 async function tryDownload(
@@ -131,6 +131,9 @@ async function getGitHubAssetSha256(
       responseType: 'json'
     }
   )
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(`GitHub API returned HTTP ${res.status} for release tag "${releaseTag}"`)
+  }
   const digest = res.data.assets?.find((asset) => asset.name === file)?.digest
   const match = digest?.match(/^sha256:([a-f\d]{64})$/i)
   if (!match) {
@@ -220,13 +223,6 @@ function isSafeSingleFileName(name: string | undefined): name is string {
   )
 }
 
-function buildRangeCandidateUrls(githubUrl: string, proxyPref = ''): string[] {
-  if (proxyPref === 'direct') return [githubUrl]
-  if (proxyPref && proxyPref !== 'auto') return [`${proxyPref}/${githubUrl}`]
-  // Prefer direct GitHub CDN first because third-party proxies do not always honor HTTP Range/206.
-  return [githubUrl, ...GITHUB_PROXIES.map((p) => `${p}/${githubUrl}`)]
-}
-
 async function tryDownloadBuffer(
   urls: string[],
   proxy: UpdaterProxy,
@@ -245,7 +241,8 @@ function createRangeDownloader(
   githubProxy: string,
   proxy: UpdaterProxy
 ): (start: number, end: number) => Promise<Buffer> {
-  let candidateUrls = buildRangeCandidateUrls(githubUrl, githubProxy)
+  // Prefer direct GitHub CDN first because third-party proxies do not always honor HTTP Range/206.
+  let candidateUrls = buildDownloadUrls(githubUrl, githubProxy, true)
   return async (start: number, end: number): Promise<Buffer> => {
     const expectedLen = end - start + 1
     let lastError: unknown
