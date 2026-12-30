@@ -549,62 +549,99 @@ const Proxies: React.FC = () => {
 
   const onGroupDelay = useCallback(
     async (index: number): Promise<void> => {
-      if (allProxies[index].length === 0) {
+      const groupProxies = allProxies[index]
+      const testUrl = groups[index].testUrl
+      if (groupProxies.length === 0) {
         setIsOpen((prev) => {
           const newOpen = [...prev]
           newOpen[index] = true
           return newOpen
         })
       }
-      const proxyNames = allProxies[index].map((p) => p.name)
+      const proxyNames = groupProxies.map((p) => p.name)
       setDelaying((prev) => {
         const next = [...prev]
         next[index] = new Set(proxyNames)
         return next
       })
 
-      // 限制并发数量
-      const result: Promise<void>[] = []
-      const runningList: Promise<void>[] = []
-      for (const proxy of allProxies[index]) {
-        const promise = Promise.resolve().then(async () => {
+      const recordProxyDelay = (proxy: IMihomoProxy | IMihomoGroup, delay: number): void => {
+        const proxyKey = getProxyKey(proxy)
+        const entry: IMihomoHistory = {
+          time: new Date().toISOString(),
+          delay
+        }
+        const entries = pendingDelayResults.current.get(proxyKey)
+        if (entries) {
+          entries.push(entry)
+        } else {
+          pendingDelayResults.current.set(proxyKey, [entry])
+        }
+
+        let groupDone = pendingDelayDone.current.get(index)
+        if (!groupDone) {
+          groupDone = new Set()
+          pendingDelayDone.current.set(index, groupDone)
+        }
+        groupDone.add(proxy.name)
+
+        scheduleFlushDelayResults()
+      }
+
+      const runWithConcurrency = async <T,>(
+        items: T[],
+        limit: number,
+        worker: (item: T) => Promise<void>
+      ): Promise<void> => {
+        const result: Promise<void>[] = []
+        const runningList: Promise<void>[] = []
+        for (const item of items) {
+          const promise = Promise.resolve().then(() => worker(item))
+          result.push(promise)
+          const running = promise.then(() => {
+            const pos = runningList.indexOf(running)
+            if (pos !== -1) runningList.splice(pos, 1)
+          })
+          runningList.push(running)
+          if (runningList.length >= limit) {
+            await Promise.race(runningList)
+          }
+        }
+        await Promise.all(result)
+      }
+
+      const concurrency = Math.max(1, delayTestConcurrency || DEFAULT_DELAY_TEST_CONCURRENCY)
+      const retryConcurrency = Math.min(2, concurrency)
+      const round1Failed: (IMihomoProxy | IMihomoGroup)[] = []
+
+      await runWithConcurrency(groupProxies, concurrency, async (proxy) => {
+        let res: IMihomoDelay | undefined
+        try {
+          res = await mihomoProxyDelay(proxy.name, testUrl, getProviderName(proxy))
+        } catch {
+          // ignore and recheck in round 2
+        }
+        const delay = res?.delay ?? 0
+        if (delay > 0) {
+          recordProxyDelay(proxy, delay)
+        } else {
+          round1Failed.push(proxy)
+        }
+      })
+
+      if (round1Failed.length > 0 && isMountedRef.current) {
+        await runWithConcurrency(round1Failed, retryConcurrency, async (proxy) => {
           let res: IMihomoDelay | undefined
           try {
-            res = await mihomoProxyDelay(proxy.name, groups[index].testUrl, getProviderName(proxy))
+            res = await mihomoProxyDelay(proxy.name, testUrl, getProviderName(proxy))
           } catch {
-            // ignore
+            // confirmed failure after round 2
           }
-          const proxyKey = getProxyKey(proxy)
-          const entry: IMihomoHistory = {
-            time: new Date().toISOString(),
-            delay: res?.delay ?? 0
-          }
-          const entries = pendingDelayResults.current.get(proxyKey)
-          if (entries) {
-            entries.push(entry)
-          } else {
-            pendingDelayResults.current.set(proxyKey, [entry])
-          }
-
-          let groupDone = pendingDelayDone.current.get(index)
-          if (!groupDone) {
-            groupDone = new Set()
-            pendingDelayDone.current.set(index, groupDone)
-          }
-          groupDone.add(proxy.name)
-
-          scheduleFlushDelayResults()
+          const delay = res?.delay ?? 0
+          recordProxyDelay(proxy, delay > 0 ? delay : 0)
         })
-        result.push(promise)
-        const running = promise.then(() => {
-          runningList.splice(runningList.indexOf(running), 1)
-        })
-        runningList.push(running)
-        if (runningList.length >= (delayTestConcurrency || DEFAULT_DELAY_TEST_CONCURRENCY)) {
-          await Promise.race(runningList)
-        }
       }
-      await Promise.all(result)
+
       flushDelayResults()
     },
     [

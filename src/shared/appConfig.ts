@@ -12,7 +12,9 @@ export const DEFAULT_USE_SUB_STORE = true
 
 export const DEFAULT_YAML_MAX_ALIAS_COUNT = 100
 
-export const DEFAULT_DELAY_TEST_CONCURRENCY = 50
+export const DEFAULT_DELAY_TEST_CONCURRENCY = 6
+
+export const DEFAULT_DELAY_TEST_TIMEOUT = 8000
 
 export function normalizeYamlMaxAliasCount(value: unknown): number {
   if (value === -1) return -1
