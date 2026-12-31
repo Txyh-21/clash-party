@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_DELAY_TEST_TIMEOUT } from '../../shared/appConfig'
 import { setProcessCoreLogAttached, subscribeCoreApiLogs } from './coreLog'
 import type { ControllerEndpoint } from './controller'
 
@@ -181,12 +182,12 @@ it('requests keep-fixed only for group delay tests', async () => {
 
   await mihomoGroupDelay('Auto Test', url)
   expect(h.axiosGet).toHaveBeenCalledWith('/group/Auto%20Test/delay', {
-    params: { url, timeout: 5000, 'keep-fixed': true }
+    params: { url, timeout: DEFAULT_DELAY_TEST_TIMEOUT, 'keep-fixed': true }
   })
 
   await mihomoProxyDelay('Node', url)
   expect(h.axiosGet).toHaveBeenCalledWith('/proxies/Node/delay', {
-    params: { url, timeout: 5000 }
+    params: { url, timeout: DEFAULT_DELAY_TEST_TIMEOUT }
   })
 })
 
